@@ -51,7 +51,7 @@ CI runs the slow checks nightly.
   their inputs in a block at the top of the file. Each folder README says which.
 - Several folders are workflow snapshots (SLURM scripts, example inputs, notebooks) rather than reusable libraries.
   The notebooks beside scripts (`analysis/structure/silanol.ipynb`, `analysis/shock/etc/shock_vis_hand.ipynb`,
-  `md_setup/fix_broken_bonds/fix_broken_edge_bonds.ipynb`, `simulation/lammps/msd_code/lammps_to_msd_input_xyz.ipynb`)
+  `md_setup/fix_broken_bonds/fix_broken_edge_bonds.ipynb`)
   are hand-driven versions of the same workflow and are often its most current how-to; nothing tests them.
 - Some code is duplicated across folders (the Kenichi Fortran `stat/` codes, the MSD converters, the dielectric
   scripts). The gate lists every copy as debt; `plans/consolidate-analysis-code.md` merges the dielectric and MSD ones.

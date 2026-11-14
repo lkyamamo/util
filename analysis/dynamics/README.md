@@ -8,7 +8,8 @@
 |------|---------|
 | `msd_submit.slurm` | Slurm **job array** — one MSD run per temperature |
 | `lammps_custom_to_input_xyz.py` | LAMMPS custom dump → MSD input |
-| `1.robust_lammps_to_input_xyz.py` | Legacy dump converter (hardcoded box) |
+| `1.robust_lammps_to_input_xyz.py` | LAMMPS dump (or plain XYZ) → MSD input, with buffered writes, for large trajectories |
+| `aggregate_diffusion_vs_temperature.py` | The temperature sweep's per-temperature `msd.py` results → one CSV |
 | `2.xyz_split.sh` | Split `calculation.xyz` for `qmd_corr.exe` |
 | `run.sh` | Local full pipeline (convert → split → corr + MSD) |
 | `README.md` | This file |
@@ -99,7 +100,7 @@ Check **`msd_<array_index>.log`** in the submit directory for Slurm stdout/stder
 
 Converts a **standard LAMMPS custom dump** (with `ITEM: TIMESTEP`, box bounds, and `element x y z vx vy vz`) into the concatenated XYZ format expected by `qmd_msd.exe`.
 
-- Parses each frame’s header and reads lattice parameters from `ITEM: BOX BOUNDS` (supports triclinic tilt).
+- Parses each frame’s header and reads lattice parameters from `ITEM: BOX BOUNDS` (orthogonal boxes; a tilted box gets the wrong `a`, see Findings).
 - Writes one output file with frames back-to-back: atom count, `a b c α β γ`, then `element x y z vx vy vz` per atom.
 - Optional `type_map` if the dump uses numeric `type` instead of `element`.
 - Config at top of file: `input_filename`, `output_filename`, `start_frame`, `end_frame`, `type_map`.
@@ -108,9 +109,19 @@ Used by `msd_submit.slurm` (paths passed at runtime).
 
 ### `1.robust_lammps_to_input_xyz.py`
 
-Older converter for a **non-standard concatenated dump** with a fixed 9-line header per frame (not full `ITEM:` blocks). Uses **hardcoded** lattice constants (`a`, `b`, `c`, angles) instead of reading the box from the file. Maps the first character of each atom line through `type_map` (e.g. `1` → `O`).
+Converts a LAMMPS dump (`ITEM:` blocks, box read from each frame) or a plain XYZ dump (box from the `FALLBACK_*`
+settings) to the same format, selecting frames by timestep (`start_timestep`, `end_timestep`), mapping numeric types
+through `type_map`, and refusing a dump without velocities, since every VAC and DoS column needs them. Settings are the
+CONFIGURATION block at the top; it writes through a buffer, for trajectories too large to hold. Used by `run.sh`. It
+replaces the old msd_code converter for standard dumps (hard-coded box, first 10000 frames skipped), whose output it
+reproduces on the same dump; that converter is in git history.
 
-Used by `run.sh` when input is the legacy `*.custom` layout. Prefer `lammps_custom_to_input_xyz.py` for standard LAMMPS custom dumps.
+### `aggregate_diffusion_vs_temperature.py`
+
+`--entry CELSIUS:KELVIN:DIR ... --output F`: reads the newest `<date>_diffusion.csv` that `msd.py` wrote in each
+per-temperature directory and writes one row per temperature (sorted), with a `D_<label>` column per element and
+`D_total` last; a temperature missing a label gets a blank cell, not 0. Run by `aggregate_submit.slurm` for the
+temperature sweep (`jobs/pipeline/lammps_to_temperature_sweep/`).
 
 Fortran/plot utilities live under `src/stat/` (not part of the MSD Slurm pipeline).
 
@@ -176,17 +187,47 @@ Correlation length 5000 fs, new reference every 10 fs, 2.5 fs between frames, DO
 | `bkup/msd.cpp`, `bkup/corr.cpp` | Older versions (`bkup/msd.cpp` differs only in the charge table). Backup copies are debt; git history has every version. |
 | `stat/` | A third copy of Kenichi's Fortran `stat` code (`main.f90`, `stat.f90`, `voxels.f90`; see `analysis/distributions/README.md`) and `plot.py`, which plots its `ba-*.dat` bond-angle files. Not part of the MSD pipeline. |
 
+## Findings
+
+- **`lammps_custom_to_input_xyz.py` gets a tilted cell wrong.** For a triclinic box LAMMPS writes the bounding box
+  (`xlo_bound xhi_bound xy`) on each `BOX BOUNDS` line, and `box_bounds_to_lattice` reads those as `xlo xhi`, so `a`
+  (and through it the angles) come out wrong whenever a tilt factor is nonzero. Orthogonal boxes, which every run so far
+  uses, are unaffected. Pinned by the strict `xfail` `test_triclinic_cell_lengths`; fixing it is a behavior change for
+  its own plan.
+
 ## Verification
 
-No tests yet. Untested: `lammps_custom_to_input_xyz.py`, `1.robust_lammps_to_input_xyz.py`, `2.xyz_split.sh`,
-`run.sh`, `msd.cpp`, `corr.cpp`, `nbr.cpp`, `histogram.cpp`, and in `stat/`: `main.f90`, `stat.f90`, `voxels.f90`,
-`plot.py`. The old copies `bkup/msd.cpp` and `bkup/corr.cpp` are not maintained.
+`test_lammps_custom_to_input_xyz.py` tests `lammps_custom_to_input_xyz.py`; `test_aggregate_diffusion.py` tests
+`aggregate_diffusion_vs_temperature.py`. Real inputs: `testkit/data/0239_dynamics_T30C_2frames.lammpstrj` (the first
+two frames of the 0239 sweep's 30 °C dynamics dump, 5184 atoms with velocities) and `testkit/data/sweep_0239/` (that
+sweep's six `msd.py` results and the CSV the pipeline aggregated from them).
 
-`analysis/distributions/20260608_GrNrBaSqw/vdos.py` and `msd.py` reproduce `msd.cpp`'s VACF cosine transform and
-MSD by default, so when plan 3 tests those scripts, `msd.cpp` is their independent implementation. Plan 2 adds
-known-answer and ASE cross-check tests for `lammps_custom_to_input_xyz.py` when the second converter is merged into it.
+| Test | Method | Checked | Tolerance |
+|---|---|---|---|
+| `test_fields_in_order_whatever_the_dump_columns` | known answer | Shuffled dump columns: each atom comes out as `element x y z vx vy vz` with the values set, and the cell as `a b c 90 90 90` | 5e-7 (written precision) |
+| `test_type_column_mapped_and_frame_window` | known answer | A `type` column is mapped through `type_map`; `start_frame`/`end_frame` keep exactly frames 1–2 | exact |
+| `test_dump_without_velocities_is_refused` | known answer | A dump without `vx vy vz` stops with an error | n/a |
+| `test_frame_ranges_join` | invariant | Frames [0, 2) then [2, end) joined equal one conversion | exact |
+| `test_triclinic_cell_lengths` | known answer (strict `xfail`) | The finding above | n/a |
+| `test_against_ase_on_the_real_dump` | independent implementation | ASE reads the real dump: atom counts, cell parameters, positions and elements per frame | 1e-9 Å positions; 5e-6 cell |
+| `test_regression_baseline` | regression | The converted real dump hashes to `baselines/lammps_custom_to_input_xyz.json`, made before the merge | exact |
+| `test_newest_file_union_of_labels_sorted` | known answer | The newest dated CSV wins; columns are the union of labels, elements alphabetical, `total` last; a missing label is blank; rows sorted by temperature | exact |
+| `test_bad_entries_are_refused` | known answer | A directory without a diffusion CSV, and a malformed entry, stop it with an error | n/a |
+| `test_entry_order_does_not_matter` | invariant | Reversed `--entry` order gives the same CSV | exact |
+| `test_reproduces_the_real_sweep_csv` | regression | The 0239 sweep's six results aggregate to the pipeline's own `diffusion_vs_temperature.csv`, byte for byte | exact |
+
+The merge of the old msd_code copy of the custom-dump converter (it differed only in its default file names) was
+checked by running these converter tests on that copy too; they passed. The aggregator is pure parsing
+with no second implementation, so it has no independent-implementation check.
+
+Untested: `1.robust_lammps_to_input_xyz.py`, `2.xyz_split.sh`, `run.sh`, `msd.cpp`, `corr.cpp`, `nbr.cpp`,
+`histogram.cpp`, and in `stat/`: `main.f90`, `stat.f90`, `voxels.f90`, `plot.py`. The old copies `bkup/msd.cpp` and
+`bkup/corr.cpp` are not maintained. `analysis/distributions/20260608_GrNrBaSqw/vdos.py` and `msd.py` reproduce
+`msd.cpp`'s VACF cosine transform and MSD by default, so when plan 3 tests those scripts, `msd.cpp` is their
+independent implementation.
 
 ### Last verified
 
-- none: no test covers this folder yet
-
+<!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
+- Fast: 2026-11-13 on top of `98ab9b2`: `python -m pytest -q -p no:anyio` in `analysis/`: 52 passed, 3 xfailed (19.1 s)
+- Slow: none defined

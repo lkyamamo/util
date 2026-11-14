@@ -9,15 +9,14 @@ Inputs, run folders and small helpers for each simulation code. The submit scrip
 |---|---|
 | `20260617_dielectric_multi_traj/` | Dielectric constant from many trajectory files, one MPI rank per file. `0.submit.slurm` (edit its Configuration block) runs `1.calc_mpi.py`, which computes the total dipole of every frame (each O with its two nearest H within `--cutoff`, minimum-image O–H vectors, an O without two H skipped and counted; per-rank checkpoints so a killed job resumes), then `2.dipole_std.py <dipoles> <T> <lx> <ly> <lz> [windowed\|cumulative\|hybrid\|binned]`, which turns the dipole series into ε by the fluctuation formula. `dielectric_submit.slurm` is the same job driven by environment variables, used by the temperature-sweep pipeline. |
 | `20260929_dielectric_chunked/` | The manual, single-temperature version of the sweep's dielectric stages: chunked restartable NVT production, then the dipole calculation. Own README. |
-| `msd_code/` | Converters from LAMMPS trajectories to the XYZ format `analysis/dynamics/src/msd.cpp` reads. Own README. |
 | `lammps_src_mod/` | Fragments of a modified LAMMPS `PairUSC`: a two-body force and energy interpolated between two parameter sets by each atom pair's coordination numbers. Not a buildable file on its own; it was pasted into a LAMMPS source tree. |
 | `input_description.py` | `python input_description.py <input> [output]`: reads a LAMMPS input script and writes a plain-language description of its setup and each phase. |
 | `lammps_archive.sh` | `lammps_archive.sh <structure> <input> <dest_dir> [label]`: copies a `.data`/`.restart` into `dest_dir` and appends the input's description to that directory's `README.md` history. It looks for the describer as `lammps_describe.py` (via `LAMMPS_DESCRIBE`, beside itself, or on `PATH`); the file here is named `input_description.py`, so set `LAMMPS_DESCRIBE` to it. |
 | `plot_template.py` | A five-line matplotlib example plotting `output_cnt_length.dat` (length against time). |
 
 `1.calc_mpi.py`/`2.calc_mpi.py` and the two `dipole_std.py` copies are duplicates across the two dielectric folders;
-`plans/consolidate-analysis-code.md` merges them into `analysis/dielectric/`, along with
-the MSD converters (`struct_compare.py` has already moved to `analysis/structure/`).
+`plans/consolidate-analysis-code.md` merges them into `analysis/dielectric/` (`struct_compare.py` and
+the MSD converters have already moved to `analysis/structure/` and `analysis/dynamics/`).
 
 ## VASP (`vasp/`)
 

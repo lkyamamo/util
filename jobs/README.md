@@ -27,7 +27,7 @@ Other workflow-specific SLURM scripts live with their workflow: `analysis/distri
 |---|---|
 | `lammps_to_analysis/` | `submit_pipeline.sh`, run from a LAMMPS run directory (its basename is the run id): submits the LAMMPS setup+trajectory job, then the distribution analysis (rdf, bad, dsf, vdos, msd, optionally vdos_dynmat) into `<run_id>_distribution_analysis/` with `--dependency=afterok`, then the plots. `submit_pipeline_local.sh` runs the same stages locally with `mpirun` and plain Python. The LAMMPS inputs are `OH-therm.input` (water: cubic ice deformed to density, heated to 400 K, held at 303 K) and
 `b-SiO-therm.input` (silica glass: beta-cristobalite melted at 2700 K and quenched to 300 K); they write a structural dump and a separate high-frequency dynamics dump, and optionally a dynamical matrix (`RUN_DYNMAT=1`). Every setting is in `submit_pipeline.conf` and has a flag that overrides it (`--help`). |
-| `lammps_to_temperature_sweep/` | `submit_temperature_sweep.sh`, run from a sweep directory: one cascade job (`generate_cascade_input.py` writes its input from `OH-cascade-preamble.input`: deform to density, ramp to the top temperature, descend, write `thermalized_T<C>.data` at each stop), then per temperature a dielectric production and dipole calculation (`dielectric-production.input`, the scripts from `simulation/lammps/20260617_dielectric_multi_traj/`) and/or an MSD job, then `aggregate_submit.slurm` once per route, running `aggregate_dielectric_vs_temperature.py` (ε per temperature from each `summary.txt`) or `aggregate_diffusion_vs_temperature.py` (D per temperature from each `<date>_diffusion.csv`) into one CSV. |
+| `lammps_to_temperature_sweep/` | `submit_temperature_sweep.sh`, run from a sweep directory: one cascade job (`generate_cascade_input.py` writes its input from `OH-cascade-preamble.input`: deform to density, ramp to the top temperature, descend, write `thermalized_T<C>.data` at each stop), then per temperature a dielectric production and dipole calculation (`dielectric-production.input`, the scripts from `simulation/lammps/20260617_dielectric_multi_traj/`) and/or an MSD job, then `aggregate_submit.slurm` once per route, running `aggregate_dielectric_vs_temperature.py` (ε per temperature from each `summary.txt`) or `analysis/dynamics/aggregate_diffusion_vs_temperature.py` (D per temperature from each `<date>_diffusion.csv`) into one CSV. |
 | `plotting/` | Turns an analysis directory's CSVs into figures. Own README. |
 
 `generate_cascade_input.py` imports `analysis/general/box_size.py` and `box_size_from_data.py` (through
@@ -43,9 +43,10 @@ Other workflow-specific SLURM scripts live with their workflow: `analysis/distri
 `ledger/` is tested (its README). The rest has no tests: the gate checks syntax (`bash -n` for shell and SLURM
 scripts, compilation for Python). Untested: `submit_pipeline.sh`, `submit_pipeline_local.sh`,
 `submit_temperature_sweep.sh`, `generate_cascade_input.py`, `aggregate_dielectric_vs_temperature.py`,
-`aggregate_diffusion_vs_temperature.py`, `sinfo2_command.sh`. Plan 2 moves the two aggregators into `analysis/` with
-known-answer tests.
+`sinfo2_command.sh`. The diffusion aggregator has moved to `analysis/dynamics/` with its tests; plan 2 moves the
+dielectric one to `analysis/dielectric/`.
 
 ### Last verified
 
-- none: no test covers this folder yet (for `ledger/`, see its README)
+- none: no test covers this folder yet (for `ledger/`, see its README). Last change checked by the gate's `bash -n`
+  only: `submit_temperature_sweep.sh` taking the diffusion aggregator from `analysis/dynamics/` (2026-11-13).

@@ -437,7 +437,7 @@ PREAMBLE_FILE="$PIPELINE_DIR/OH-cascade-preamble.input"
 DIELECTRIC_INPUT="$PIPELINE_DIR/dielectric-production.input"
 AGGREGATE_TEMPLATE="$PIPELINE_DIR/aggregate_submit.slurm"
 AGGREGATE_DIELECTRIC_SCRIPT="$PIPELINE_DIR/aggregate_dielectric_vs_temperature.py"
-AGGREGATE_DIFFUSION_SCRIPT="$PIPELINE_DIR/aggregate_diffusion_vs_temperature.py"
+AGGREGATE_DIFFUSION_SCRIPT="$REPO_ROOT/analysis/dynamics/aggregate_diffusion_vs_temperature.py"
 
 # Fail here, with the path that was wrong, rather than midway through creating
 # directories — a copied script pointed at a bad REPO_ROOT should say so before

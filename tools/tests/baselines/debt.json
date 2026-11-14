@@ -221,11 +221,6 @@
  ],
  [
   "run-by-test",
-  "analysis/dynamics/lammps_custom_to_input_xyz.py",
-  "no test runs this script; add one that runs or imports it"
- ],
- [
-  "run-by-test",
   "analysis/dynamics/src/stat/plot.py",
   "no test runs this script; add one that runs or imports it"
  ],

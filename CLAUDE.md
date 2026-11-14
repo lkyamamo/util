@@ -17,7 +17,7 @@ README saying what each file does and how it is verified (`## Verification`, end
   Shared I/O: `md_setup/lammps_data.py`, `md_setup/structure_io.py`. uv project.
 - `starting-structures/` — reference crystal structures (`.data`), the one place `.data` files are tracked.
 - `simulation/` — run folders and helpers per code: `simulation/lammps/` (dated run folders such as the
-  dielectric runs, LAMMPS source mods, MSD input converters), `simulation/vasp/` (INCAR/POSCAR helpers).
+  dielectric runs, LAMMPS source mods), `simulation/vasp/` (INCAR/POSCAR helpers).
 - `jobs/` — running on the cluster.
   - `jobs/slurm/` — base SLURM/PBS submit scripts for LAMMPS and VASP.
   - `jobs/pipeline/` — multi-stage sbatch pipelines: `jobs/pipeline/lammps_to_analysis/` (run → distribution
