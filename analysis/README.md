@@ -26,4 +26,4 @@ cd analysis && .venv/bin/python -m pytest -m slow  # slow convergence checks
 
 Tests are `test_*.py` files beside the code they test. `conftest.py` puts `analysis/` on the path and provides the
 `checker` fixture (collects every failed check in a test, then fails once). Folders with tests: `bonds/`, `energetics/` (`parse_oszicar.py`), `shock/`,
-`thermo/`, `testkit/`; each other folder's README says what is untested.
+`structure/` (`struct_compare.py`), `thermo/`, `testkit/`; each other folder's README says what is untested.

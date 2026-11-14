@@ -13,12 +13,11 @@ Inputs, run folders and small helpers for each simulation code. The submit scrip
 | `lammps_src_mod/` | Fragments of a modified LAMMPS `PairUSC`: a two-body force and energy interpolated between two parameter sets by each atom pair's coordination numbers. Not a buildable file on its own; it was pasted into a LAMMPS source tree. |
 | `input_description.py` | `python input_description.py <input> [output]`: reads a LAMMPS input script and writes a plain-language description of its setup and each phase. |
 | `lammps_archive.sh` | `lammps_archive.sh <structure> <input> <dest_dir> [label]`: copies a `.data`/`.restart` into `dest_dir` and appends the input's description to that directory's `README.md` history. It looks for the describer as `lammps_describe.py` (via `LAMMPS_DESCRIBE`, beside itself, or on `PATH`); the file here is named `input_description.py`, so set `LAMMPS_DESCRIBE` to it. |
-| `structure_comparison/struct_compare.py` | `struct_compare.py <orig.data> <cg.data>`: compares a structure with its CG-relaxed version (pymatgen): ΔV/V, lattice parameters, and the per-atom MSD under the original cell's minimum image. |
 | `plot_template.py` | A five-line matplotlib example plotting `output_cnt_length.dat` (length against time). |
 
 `1.calc_mpi.py`/`2.calc_mpi.py` and the two `dipole_std.py` copies are duplicates across the two dielectric folders;
-`plans/consolidate-analysis-code.md` merges them into `analysis/dielectric/`, along with `struct_compare.py` and
-the MSD converters.
+`plans/consolidate-analysis-code.md` merges them into `analysis/dielectric/`, along with
+the MSD converters (`struct_compare.py` has already moved to `analysis/structure/`).
 
 ## VASP (`vasp/`)
 
@@ -32,8 +31,8 @@ the MSD converters.
 
 No tests yet; nothing here is a suite in `tools/verification.json`. Untested: `1.calc_mpi.py`, `2.dipole_std.py`,
 `input_description.py`, `lammps_archive.sh`, `two_body_force_code.cpp`, `two_body_potential_code.cpp`,
-`struct_compare.py`, `plot_template.py`, `selective_dynamics.py`, `nose_mass.py`, `max_cutoff.py`. Plan 2 adds tests
-for the dielectric scripts and `struct_compare.py` when they move into `analysis/`.
+`plot_template.py`, `selective_dynamics.py`, `nose_mass.py`, `max_cutoff.py`. Plan 2 adds tests
+for the dielectric scripts when they move into `analysis/`.
 
 ### Last verified
 

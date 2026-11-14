@@ -1,0 +1,18 @@
+{
+ "V_orig": 1354.1304,
+ "V_cg": 1354.1304,
+ "dV_over_V": 0.0,
+ "msd": 0.858071,
+ "mean_disp": 0.81599,
+ "species": {
+  "O": [
+   1.200242,
+   8
+  ],
+  "Si": [
+   0.686986,
+   16
+  ]
+ },
+ "note": "Made by struct_compare.py before the move. The species labels carry the finding in README.md (swapped)."
+}

@@ -11,7 +11,7 @@ apply to the tests that use it, not to it.
 | `vasp_io.py` | `write_oszicar` (an MD OSZICAR in VASP's own number format) |
 | `scripts.py` | `run_script` (subprocess with this interpreter, failing with its output), `load_script` (import from a file in a non-package folder) and `ledger_parser` (simledger's LAMMPS or VASP parser, this repo's own package in `jobs/ledger/`, for cross-checks) |
 | `checks.py` | `Checker`, behind the `checker` fixture in `analysis/conftest.py`: record every check, fail once with all of them |
-| `data/` | Small committed real inputs (under 1 MB each), for regression and cross-checks: `0304_log.lammps` (`20260825_locked/runs/0304`, two runs), `0295_OSZICAR` (`20260825_locked/runs/dft_surface_coverage/vasp-interface-0295`, 300 MD steps) |
+| `data/` | Small committed real inputs (under 1 MB each), for regression and cross-checks: `0304_log.lammps` (`20260825_locked/runs/0304`, two runs), `0295_OSZICAR` (`20260825_locked/runs/dft_surface_coverage/vasp-interface-0295`, 300 MD steps), `0271_start.data` and `0271_final.data` (`20260825_locked/runs/0271`, a 24-atom cluster before and after CG) |
 
 ## Verification
 
