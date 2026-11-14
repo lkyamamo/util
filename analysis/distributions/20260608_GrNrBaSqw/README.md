@@ -435,10 +435,11 @@ This is what `distribution_submit.slurm` activates automatically.
 
 ### Local install
 
+The `analysis/` uv project declares every dependency (`analysis/pyproject.toml`, pinned in `uv.lock`):
+
 ```bash
-pip install dynasor matplotlib freud
-pip install icc_rt    # optional: 5–10× speedup for dynasor's numba backend
-pip install scipy     # optional: multi-threaded FFT for vdos.py's fft_periodogram method
+cd analysis && uv sync            # builds analysis/.venv
+uv pip install icc_rt             # optional: 5–10× speedup for dynasor's numba backend
 ```
 
 ---

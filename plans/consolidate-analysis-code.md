@@ -1,6 +1,10 @@
 # Move all analysis Python into analysis/, with verification
 
-**State:** approved (2026-11-13, by the owner's instruction to begin the move; corrected first against the real data, see Findings)
+**State:** in progress (approved 2026-11-13 by the owner's instruction to begin the move; corrected first against the real data, see Findings)
+
+**Done:** `analysis/thermo/` (dbb888c), `analysis/energetics/` (a856d79), `analysis/structure/` (98ab9b2),
+`analysis/dynamics/` (d5fa6e8). **Left:** `analysis/dielectric/` (the two `calc_mpi.py` and `dipole_std.py` copies, the
+dielectric aggregator, their callers and provenance), and the cluster pull and run in Done when.
 
 ## Goal
 

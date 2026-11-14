@@ -30,6 +30,12 @@ Other workflow-specific SLURM scripts live with their workflow: `analysis/distri
 | `lammps_to_temperature_sweep/` | `submit_temperature_sweep.sh`, run from a sweep directory: one cascade job (`generate_cascade_input.py` writes its input from `OH-cascade-preamble.input`: deform to density, ramp to the top temperature, descend, write `thermalized_T<C>.data` at each stop), then per temperature a dielectric production and dipole calculation (`dielectric-production.input`, the scripts from `simulation/lammps/20260617_dielectric_multi_traj/`) and/or an MSD job, then `aggregate_submit.slurm` once per route, running `aggregate_dielectric_vs_temperature.py` (ε per temperature from each `summary.txt`) or `analysis/dynamics/aggregate_diffusion_vs_temperature.py` (D per temperature from each `<date>_diffusion.csv`) into one CSV. |
 | `plotting/` | Turns an analysis directory's CSVs into figures. Own README. |
 
+**Known problem:** with `--skip-cascade`, the box edge passed to the dielectric calculation is still solved from
+`STARTING_STRUCTURE` and `REPLICATE`, not from the structures the run actually uses. Sweep 0303 solved it for the
+24-atom `ICE_CUBIC.data` (6.2086 Å) while running 5184-atom structures (37.2514 Å), so its
+`dielectric_vs_temperature.csv` is 216× too high. Pass `--la/--lb/--lc` (or matching starting settings) until this is
+fixed; see `plans/consolidate-analysis-code.md`, Findings.
+
 `generate_cascade_input.py` imports `analysis/general/box_size.py` and `box_size_from_data.py` (through
 `--repo-root`) to size the box for the target density.
 

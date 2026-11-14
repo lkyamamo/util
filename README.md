@@ -40,7 +40,8 @@ gate that enforces them.
 
 ## How things are verified
 
-Code in `analysis/`, `jobs/ledger/` and `tools/` is tested; every analysis script must be run by a test. Each
+Code in `analysis/`, `jobs/ledger/` and `tools/` is tested; every analysis script must be run by a test (the scripts
+not yet covered are listed as debt). Each
 folder README has a `## Verification` section naming every code file and the tests of it, and a `### Last verified`
 block with the last run that verified it (or "none" where no test exists yet). Pre-push and CI run every fast suite;
 CI runs the slow checks nightly.
@@ -53,5 +54,9 @@ CI runs the slow checks nightly.
   The notebooks beside scripts (`analysis/structure/silanol.ipynb`, `analysis/shock/etc/shock_vis_hand.ipynb`,
   `md_setup/fix_broken_bonds/fix_broken_edge_bonds.ipynb`)
   are hand-driven versions of the same workflow and are often its most current how-to; nothing tests them.
-- Some code is duplicated across folders (the Kenichi Fortran `stat/` codes, the MSD converters, the dielectric
-  scripts). The gate lists every copy as debt; `plans/consolidate-analysis-code.md` merges the dielectric and MSD ones.
+- Some code is duplicated across folders (the Kenichi Fortran `stat/` codes, the dielectric scripts). The gate lists
+  every copy as debt; `plans/consolidate-analysis-code.md` merges the dielectric ones next (the MSD converters are
+  already merged).
+- Testing has turned up defects in code that was already in use. Each is pinned by a strict `xfail` test and listed
+  under its folder README's Findings until a plan fixes it; the dielectric ones are in
+  `plans/consolidate-analysis-code.md`.

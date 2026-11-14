@@ -14,6 +14,11 @@ Inputs, run folders and small helpers for each simulation code. The submit scrip
 | `lammps_archive.sh` | `lammps_archive.sh <structure> <input> <dest_dir> [label]`: copies a `.data`/`.restart` into `dest_dir` and appends the input's description to that directory's `README.md` history. It looks for the describer as `lammps_describe.py` (via `LAMMPS_DESCRIBE`, beside itself, or on `PATH`); the file here is named `input_description.py`, so set `LAMMPS_DESCRIBE` to it. |
 | `plot_template.py` | A five-line matplotlib example plotting `output_cnt_length.dat` (length against time). |
 
+**Known problems with the dielectric scripts**, found while writing plan 2's tests and listed there under Findings:
+`1.calc_mpi.py` sums only the molecules it can assign (each O with two H), a different quantity from LAMMPS's total
+q·r, and with the opposite sign; `2.dipole_std.py` computes ε without the "1 +" of the fluctuation formula and with
+rounded constants (0.18% low). Neither is fixed yet.
+
 `1.calc_mpi.py`/`2.calc_mpi.py` and the two `dipole_std.py` copies are duplicates across the two dielectric folders;
 `plans/consolidate-analysis-code.md` merges them into `analysis/dielectric/` (`struct_compare.py` and
 the MSD converters have already moved to `analysis/structure/` and `analysis/dynamics/`).

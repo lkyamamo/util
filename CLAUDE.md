@@ -100,7 +100,11 @@ existing violation; `tools/tests/baselines/debt.json` pins that list, so it chan
 - **Tests hit real code.** Build a synthetic input whose answer is known by construction (`analysis/testkit/`)
   and run the real script on it. Analysis tests are pytest files named `test_*.py` beside the code; long
   convergence and sampling checks are marked `@pytest.mark.slow`. A new suite area goes in
-  `tools/verification.json`.
+  `tools/verification.json`. Real inputs for regression and cross-checks go in `analysis/testkit/data/` (under 1 MB,
+  named after the run they came from, listed in its README); a baseline is made by the code before it changes.
+- **A defect found by a test is pinned, not fixed in passing.** Changing behavior needs its own plan, so a test that
+  finds a bug in existing code is marked `@pytest.mark.xfail(strict=True, reason=...)` and the folder README lists it
+  under `## Findings`. The strict xfail fails the day the bug is fixed, forcing the test and README to be updated.
 - **Docs say what is true now.** Update this map and the folder's README in the same commit that adds, moves
   or deletes something. Replace text that stops being true; do not append dated logs. A doc carries only the last
   run that verified the current code (its `### Last verified` block); older runs live in git history, run results
