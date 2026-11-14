@@ -1,6 +1,6 @@
 # Move all analysis Python into analysis/, with verification
 
-**State:** draft (approve after plan 1 lands; it depends on plan 1's testkit, pytest setup and gate)
+**State:** approved (2026-11-13, by the owner's instruction to begin the move; corrected first against the real data, see Findings)
 
 ## Goal
 
@@ -59,10 +59,14 @@ out of scope here.
 - `analysis/testkit/` additions: a water-box generator with known molecular dipoles, and log.lammps, OSZICAR and
   sweep-summary writers.
 - `analysis/testkit/data/` (new): small real fixtures from endeavour, each under 1 MB:
-  - one dielectric dump subset, plus LAMMPS's own `compute dipole` output for it
-  - one `log.lammps`
-  - one OSZICAR
-  - one sweep's summaries
+  - the first frames of one dielectric dump (`0303_dielectric` T30C), with LAMMPS's own by-hand dipole sum and
+    `calc_mpi.py`'s output for the same steps
+  - one `log.lammps` (`20260825_locked/runs/0304`, the most recent under 1 MB)
+  - one MD OSZICAR (`20260825_locked/runs/dft_surface_coverage/vasp-interface-0295`; the other recent VASP runs are
+    relaxations with no `T=` lines)
+  - one sweep's summaries and its two aggregate CSVs (`finalized-modifications/runs/0239`, the most recent complete
+    sweep: 8 dielectric and 6 diffusion temperatures; `0303_dielectric` has one temperature and a wrong box, see
+    Findings)
 - READMEs with `## Verification`: `analysis/dielectric/README.md`, `analysis/thermo/README.md`,
   `analysis/energetics/README.md`, `analysis/structure/README.md`, and an updated `analysis/dynamics/README.md`.
 - `analysis/pyproject.toml`: add mpi4py, polars, log-lammps-reader and pymatgen.
@@ -99,7 +103,8 @@ out of scope here.
 - **dipole_std:** dipole series drawn with a set ⟨M²⟩ − ⟨M⟩². The expected ε comes from the fluctuation formula
   ε = 1 + (⟨M²⟩ − ⟨M⟩²)/(3Vε₀k_BT), with conducting boundaries, worked out by hand in the test.
 - **Aggregators:** fake summary files at set temperatures. The output CSV rows must match exactly.
-- **thermodynamics:** a synthetic `log.lammps` with thermo columns of known mean over the second half.
+- **thermodynamics:** a synthetic `log.lammps` with thermo columns of known mean over the last run block (the
+  script's statistics are over each segment's last run block, not its second half).
 - **csv_combine:** numbered CSVs with known rows.
 - **parse_oszicar:** a synthetic OSZICAR in the documented line format, with set T/E/F/E0/EK/SP/SK.
 - **lammps_custom_to_input_xyz:** a custom dump with known positions and velocities, converted and compared field
@@ -123,12 +128,18 @@ out of scope here.
 
 ### Independent implementation
 
-- **calc_mpi** against LAMMPS's own `compute dipole` on the fixture dump.
-  `dielectric-production.input` already writes it "for direct comparison".
-- **thermodynamics** against simledger's LAMMPS parser (`jobs/ledger/simledger/parsers/lammps.py`), which
-  independently takes second-half means of T, P and density from the same log.
-- **parse_oszicar** against simledger's VASP parser (`jobs/ledger/simledger/parsers/vasp.py`) for the measured MD
-  temperature.
+- **calc_mpi** against LAMMPS's own sum of q·r over unwrapped coordinates (`dipole_by_hand.txt`, written by
+  `dielectric-production.input` with `compute reduce`). The dumps hold wrapped coordinates, so the comparison is
+  frame-to-frame: LAMMPS's ΔM equals Σ qᵢ·(minimum-image displacement of i), which the test computes from the dump.
+  On a synthetic box where every molecule stays whole the two agree exactly (up to `calc_mpi`'s sign convention). On
+  the real fixture they need not: `calc_mpi` sums only molecules it can assign (34–38 of 1728 are skipped per frame
+  there), so the test asserts a brute-force reimplementation of `calc_mpi`'s own rule to 1e-10 and records how far
+  the two dipole definitions differ.
+- **thermodynamics** against simledger's LAMMPS parser (`jobs/ledger/simledger/parsers/lammps.py`) on the same
+  log: per run, the row count, the first and last values of each column, and the second-half mean, which the test
+  recomputes from `thermodynamics.csv`'s rows of that run.
+- **parse_oszicar** against simledger's VASP parsers (`jobs/ledger/simledger/parsers/vasp.py`): the last ionic
+  step's F, E0 and T, and the second-half mean temperature.
 - **lammps_custom_to_input_xyz** against ASE/OVITO reading the same dump.
 - **struct_compare** against ASE (volume, cell parameters) on the same pair.
 - **dipole_std:** n/a. No second fluctuation-formula implementation exists, so the known-answer case is its
@@ -146,10 +157,11 @@ out of scope here.
 ### Tolerances and sources
 
 - **calc_mpi M:** 1e-10 relative (exact arithmetic in float64).
-- **Against LAMMPS `compute dipole`:** 1e-6 relative, since the dump is written with limited precision. The
-  achieved error is reported in the README's `### Last verified` block (latest run only).
-- **dipole_std ε:** analytic expectation. The tolerance is 5 standard errors of the variance estimate,
-  √(2/N)·⟨δM²⟩, with N = 10⁵ samples and a fixed seed.
+- **Against LAMMPS's ΔM** (synthetic box): 1e-10. On the real fixture the dump's 6 significant figures limit it to
+  about 2% on a 10-step ΔM, so there it is recorded, not asserted.
+- **dipole_std ε:** exact. The test builds a series whose sample mean and variance are known exactly, so the formula
+  the script uses is checked to 1e-10, not to a sampling tolerance (a statistical tolerance would hide a 1% formula
+  error such as a missing "1 +").
 - **thermodynamics against simledger:** 1e-9 relative. Both read the same numbers; only the summation order
   differs.
 - **struct_compare:** 1e-8 Å.
@@ -170,6 +182,26 @@ out of scope here.
   errors for any moved file.
 - After the cluster pull, one sweep stage and one `lammps_submit.slurm` job run on endeavour using the new paths
   and write `analysis_commit.txt`.
+
+## Findings from the real data (2026-11-13), not fixed by this plan
+
+Each is a behavior change, so each needs its own decision and plan. The tests here pin current behavior and the
+README says which of these it carries.
+
+1. **The 0303 sweep's `dielectric_vs_temperature.csv` is 216× too high** (ε = 17,412 at 30 °C). The sweep ran
+   with `--skip-cascade` on 5184-atom structures from run 0239, but `STARTING_STRUCTURE` was the 24-atom
+   `ICE_CUBIC.data` with `REPLICATE="1 1 1"`, so `submit_temperature_sweep.sh` solved the box edge for 24 atoms
+   (6.2086 Å) and passed it to `dipole_std.py` as `LA/LB/LC`. The box simulated was 37.2514 Å. Rerunning
+   `dipole_std.py` by hand with the right box gave ε = 80.65. A fix: take the box from the dumps (`calc_mpi.py`
+   already reads it) instead of from the solve.
+2. **`calc_mpi.py`'s M is not LAMMPS's M.** It sums the dipoles of molecules it can assign (each O with two H
+   within `--cutoff`), skipping the rest, with a sign opposite to Σqᵢrᵢ. LAMMPS's sum is the total polarization,
+   which also carries proton transport. On 0303 their 10-step changes differ completely. ε depends on which one is
+   meant; choosing is a physics decision.
+3. **`dipole_std.py` computes ε = C·⟨δM²⟩/(T·V)** without the "1 +" of the conducting-boundary fluctuation formula
+   (about 1.2% at ε ≈ 80), with C from rounded constants (2.56e7/(1.38·8.85)), 0.18% below the exact value.
+4. **The run behind 0303's dipoles used q_H ≈ 0.3989**, not the 0.406988 default in `dielectric_submit.slurm`:
+   both `calc_mpi.py`'s output and LAMMPS's sum are 0.980 of what that default gives on the same frames.
 
 ## Out of scope
 
