@@ -224,8 +224,8 @@ and `parsers/` (`__init__.py`, `lammps.py`, `vasp.py`, `scheduler.py`, `readme.p
 | Safety | `test_scan_is_read_only` (tree unchanged byte for byte), `test_refuses_home_inside_tree`, `test_potcar_never_stored` | invariant |
 | Incremental state | `test_incremental_rescan` (an unchanged run is not reparsed; a changed one is), `test_hook_events_and_notes`, `test_search_and_cards` | invariant and known answer |
 
-- **Independent implementation:** none in this suite. Plan 2 cross-checks
-  `analysis/thermo/thermodynamics.py` and `parse_oszicar.py` against these parsers.
+- **Independent implementation:** none in this suite. These parsers are themselves the independent
+  implementation for `analysis/thermo/test_thermodynamics.py` and `analysis/energetics/test_parse_oszicar.py`.
 - **Regression:** none. The synthetic tree is the fixture, so every expected
   value is written in the test rather than pinned from a real scan.
 

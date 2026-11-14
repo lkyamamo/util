@@ -33,7 +33,6 @@ README saying what each file does and how it is verified (`## Verification`, end
   `jobs/slurm/lammps_submit.slurm`), `analysis/electronic/` (QXMD participation numbers), `analysis/shock/` (voxel
   analysis), `analysis/general/` (box size / density calculators), `analysis/kenichi_codes/` (inherited
   reference codes). uv project.
-- `plotting/` — the OSZICAR parser `plotting/vasp/parse_oszicar.py` (moving to `analysis/energetics/`).
 - `visualization/` — OVITO renders, rotations, reaction-path GIFs, bounding-box subsets. uv project.
 - `NAS/` — HPC → NAS transfer. `NAS/pipeline/nas.sh` (`sync` / `status` / `manifest` / `relink`) is current;
   `NAS/legacy/` is superseded.

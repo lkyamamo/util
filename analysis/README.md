@@ -9,7 +9,7 @@ Post-processing, organized by what is measured. A uv project: `pyproject.toml` d
 | `dynamics/` | The C++ MSD/VACF/DOS (`msd.cpp`) and hydrogen-bond correlation (`corr.cpp`) codes, their input converters and SLURM array. |
 | `bonds/` | Bond breaking and forming events in water, with a flicker-immune criterion and a mechanistic classification. |
 | `structure/` | Surface silanols, region density, bonds crossing box faces, shortest distances, bond-angle peak widths. |
-| `energetics/` | Reaction-energy scans along a water path (LAMMPS and VASP). |
+| `energetics/` | Reaction-energy scans along a water path (LAMMPS and VASP), and the VASP MD OSZICAR parser. |
 | `electronic/` | QXMD eigenvalues, wavefunction cubes and participation numbers. |
 | `shock/` | Per-voxel properties of a bubble-collapse trajectory, and the jet and crater geometry. |
 | `thermo/` | LAMMPS thermo logs: per-run CSVs, figures and production statistics. |
@@ -25,5 +25,5 @@ cd analysis && .venv/bin/python -m pytest -m slow  # slow convergence checks
 ```
 
 Tests are `test_*.py` files beside the code they test. `conftest.py` puts `analysis/` on the path and provides the
-`checker` fixture (collects every failed check in a test, then fails once). Folders with tests: `bonds/`, `shock/`,
+`checker` fixture (collects every failed check in a test, then fails once). Folders with tests: `bonds/`, `energetics/` (`parse_oszicar.py`), `shock/`,
 `thermo/`, `testkit/`; each other folder's README says what is untested.
