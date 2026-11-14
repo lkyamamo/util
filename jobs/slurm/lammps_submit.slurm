@@ -111,7 +111,7 @@ fi
 ############################
 
 VENV_PATH="/home1/lkyamamo/venv/struc_analysis"
-THERMO_SCRIPT="/home1/lkyamamo/util/plotting/lammps/thermodynamics.py"
+THERMO_SCRIPT="${THERMO_SCRIPT:-/home1/lkyamamo/util/analysis/thermo/thermodynamics.py}"
 POST_DIR="$RUN_DIR/postprocess"
 
 if [ ! -f "$VENV_PATH/bin/activate" ]; then
@@ -121,6 +121,11 @@ elif [ ! -f "$THERMO_SCRIPT" ]; then
 else
   mkdir -p "$POST_DIR"
   cp "$THERMO_SCRIPT" "$POST_DIR/"
+  # Provenance: the commit of the analysis code copied here, and "dirty" if its
+  # folder had uncommitted changes.
+  { git -C "$(dirname "$THERMO_SCRIPT")" rev-parse HEAD
+    git -C "$(dirname "$THERMO_SCRIPT")" diff --quiet HEAD -- . || echo dirty
+  } > "$POST_DIR/analysis_commit.txt" 2>/dev/null || true
   echo "running thermodynamics analysis, output in $POST_DIR"
   source "$VENV_PATH/bin/activate"
   python "$POST_DIR/$(basename "$THERMO_SCRIPT")" \

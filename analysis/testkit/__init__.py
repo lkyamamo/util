@@ -6,7 +6,7 @@ Verified by analysis/testkit/test_testkit.py; see analysis/testkit/README.md.
 
 from .checks import Checker
 from .lammps_io import read_dump, write_data, write_dump
-from .scripts import load_script, run_script
+from .scripts import ledger_parser, load_script, run_script
 from .systems import (
     dipole_series,
     harmonic_oscillators,
@@ -21,6 +21,7 @@ __all__ = [
     "harmonic_oscillators",
     "ideal_gas",
     "lattice_from_data",
+    "ledger_parser",
     "load_script",
     "random_walk",
     "read_dump",

@@ -12,6 +12,7 @@ Post-processing, organized by what is measured. A uv project: `pyproject.toml` d
 | `energetics/` | Reaction-energy scans along a water path (LAMMPS and VASP). |
 | `electronic/` | QXMD eigenvalues, wavefunction cubes and participation numbers. |
 | `shock/` | Per-voxel properties of a bubble-collapse trajectory, and the jet and crater geometry. |
+| `thermo/` | LAMMPS thermo logs: per-run CSVs, figures and production statistics. |
 | `general/` | Box size and density for a target density. |
 | `kenichi_codes/` | Inherited reference codes. |
 | `testkit/` | The shared test kit: synthetic systems with known answers, LAMMPS file writers, script runners. |
@@ -25,4 +26,4 @@ cd analysis && .venv/bin/python -m pytest -m slow  # slow convergence checks
 
 Tests are `test_*.py` files beside the code they test. `conftest.py` puts `analysis/` on the path and provides the
 `checker` fixture (collects every failed check in a test, then fails once). Folders with tests: `bonds/`, `shock/`,
-`testkit/`; each other folder's README says what is untested.
+`thermo/`, `testkit/`; each other folder's README says what is untested.

@@ -35,3 +35,15 @@ def load_script(path, name=None):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def ledger_parser(name):
+    """simledger's parser module `name` ("lammps", "vasp"), the independent reader cross-checks compare against.
+
+    simledger is this repository's own stdlib-only package in jobs/ledger/, not a dependency to declare in
+    pyproject.toml, so it is imported from its folder rather than installed.
+    """
+    ledger = str(Path(__file__).resolve().parents[2] / "jobs" / "ledger")
+    if ledger not in sys.path:
+        sys.path.insert(0, ledger)
+    return importlib.import_module(f"simledger.parsers.{name}")

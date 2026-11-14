@@ -29,10 +29,11 @@ README saying what each file does and how it is verified (`## Verification`, end
 - `analysis/` — post-processing, by what is measured: `analysis/distributions/` (RDF, BAD, S(q), VDOS, MSD;
   `analysis/distributions/20260608_GrNrBaSqw/` is the current Python set the pipeline copies),
   `analysis/dynamics/` (C++/Fortran MSD and correlation codes), `analysis/bonds/`, `analysis/structure/`,
-  `analysis/energetics/`, `analysis/electronic/` (QXMD participation numbers), `analysis/shock/` (voxel
+  `analysis/energetics/`, `analysis/thermo/` (thermo logs; `thermodynamics.py` is called by
+  `jobs/slurm/lammps_submit.slurm`), `analysis/electronic/` (QXMD participation numbers), `analysis/shock/` (voxel
   analysis), `analysis/general/` (box size / density calculators), `analysis/kenichi_codes/` (inherited
   reference codes). uv project.
-- `plotting/` — thermo and OSZICAR parsers (`plotting/lammps/thermodynamics.py` is called by `jobs/slurm/lammps_submit.slurm`).
+- `plotting/` — the OSZICAR parser `plotting/vasp/parse_oszicar.py` (moving to `analysis/energetics/`).
 - `visualization/` — OVITO renders, rotations, reaction-path GIFs, bounding-box subsets. uv project.
 - `NAS/` — HPC → NAS transfer. `NAS/pipeline/nas.sh` (`sync` / `status` / `manifest` / `relink`) is current;
   `NAS/legacy/` is superseded.

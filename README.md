@@ -17,8 +17,8 @@ gate that enforces them.
 | Build | `starting-structures/` | Reference crystals (alpha- and beta-cristobalite, cubic ice) as LAMMPS data files. |
 | Run | `simulation/` | Run folders and helpers per code: the dielectric production runs, LAMMPS source modifications, the MSD input converters, a LAMMPS input describer and archiver, VASP POSCAR/INCAR helpers. |
 | Run | `jobs/` | Submitting and tracking cluster jobs: base SLURM/PBS scripts (`slurm/`), multi-stage sbatch pipelines (`pipeline/`), the run ledger `simledger` (`ledger/`), cluster one-liners (`carc/`). |
-| Analyze | `analysis/` | Post-processing, by what is measured: distributions (g(r), bond angles, S(q), VDOS, MSD), dynamics (C++ MSD/VACF/correlation codes), bond events, structure, energetics, electronic structure (QXMD participation numbers), shock voxel analysis, box size and density calculators. Its `testkit/` is the shared test kit. |
-| Analyze | `plotting/` | Thermo-log and OSZICAR parsers (`plotting/lammps/thermodynamics.py` runs at the end of every `jobs/slurm/lammps_submit.slurm` job). |
+| Analyze | `analysis/` | Post-processing, by what is measured: distributions (g(r), bond angles, S(q), VDOS, MSD), dynamics (C++ MSD/VACF/correlation codes), bond events, structure, energetics, electronic structure (QXMD participation numbers), shock voxel analysis, box size and density calculators, thermo logs (`analysis/thermo/thermodynamics.py` runs at the end of every `jobs/slurm/lammps_submit.slurm` job). Its `testkit/` is the shared test kit. |
+| Analyze | `plotting/` | The OSZICAR parser, until it moves to `analysis/energetics/`. |
 | Look | `visualization/` | OVITO renders: camera orbits, reaction-path GIFs, a bounding-box subsetter for large trajectories. |
 | Store | `NAS/` | HPC → NAS transfer. `NAS/pipeline/nas.sh` is current; `NAS/legacy/` is superseded. |
 | Other | `grading/` | Coursework grading automation, unrelated to the research code. |

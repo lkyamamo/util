@@ -90,3 +90,23 @@ def write_data(path, positions, types, masses, box, charges=None):
         for i, (p, t) in enumerate(zip(positions, types), start=1):
             q = "" if charges is None else f" {charges[i - 1]:.6f}"
             f.write(f"{i} {t}{q} {p[0]:.10f} {p[1]:.10f} {p[2]:.10f}\n")
+
+
+def write_log(path, runs, timestep=0.001):
+    """Write a log.lammps holding one thermo block per run, the way LAMMPS prints them.
+
+    runs  list of (columns, rows): columns are the thermo header names ("Step", "Temp", ...), rows are lists of
+          numbers. Each block is opened by a `run N` command and its header line, and closed by a
+          `Loop time` line, which is what log readers key on.
+    """
+    with open(path, "w") as f:
+        f.write("LAMMPS (7 Aug 2019)\nunits metal\natom_style atomic\n")
+        f.write(f"timestep {timestep}\nthermo_style custom step temp pe ke etotal press vol\nthermo 10\n")
+        for columns, rows in runs:
+            steps = int(rows[-1][0] - rows[0][0])
+            f.write(f"run {steps}\nPer MPI rank memory allocation (min/avg/max) = 1.0 | 1.0 | 1.0 Mbytes\n")
+            f.write(" ".join(columns) + " \n")
+            for row in rows:
+                f.write(" ".join(f"{int(v):8d}" if j == 0 else f"{v:14.8f}" for j, v in enumerate(row)) + " \n")
+            f.write(f"Loop time of 1.0 on 1 procs for {steps} steps with 10 atoms\n\n")
+        f.write("Total wall time: 0:00:01\n")

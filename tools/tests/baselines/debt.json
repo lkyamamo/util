@@ -387,11 +387,6 @@
  [
   "user-paths",
   "jobs/slurm/lammps_submit.slurm",
-  "hardcoded /home1/lkyamamo; read it from a .conf/.config or flag (or mark the line 'allow-path'): THERMO_SCRIPT=\"/home1/lkyamamo/util/plotting/lammps/thermodynamics.py\""
- ],
- [
-  "user-paths",
-  "jobs/slurm/lammps_submit.slurm",
   "hardcoded /home1/lkyamamo; read it from a .conf/.config or flag (or mark the line 'allow-path'): VENV_PATH=\"/home1/lkyamamo/venv/struc_analysis\""
  ],
  [

@@ -11,7 +11,7 @@ run directory, and take the binary from `LMP_BIN` (default under `/home1/lkyamam
 
 | File | What it runs |
 |---|---|
-| `lammps_submit.slurm` | A LAMMPS run with the phonon build, passing pipeline variables through as `-var`; afterwards `plotting/lammps/thermodynamics.py` plots the thermo log. Stage 1 of `pipeline/lammps_to_analysis/`. |
+| `lammps_submit.slurm` | A LAMMPS run with the phonon build, passing pipeline variables through as `-var`; afterwards `analysis/thermo/thermodynamics.py` plots the thermo log into `postprocess/`, with `analysis_commit.txt` recording the commit it came from. Stage 1 of `pipeline/lammps_to_analysis/`. |
 | `lammps_dielectric_submit.slurm` | Chunked, restartable NVT dielectric production (reads `chunks_done.txt` to resume). Used by the temperature sweep. |
 | `lammps_cascade_submit.slurm` | The temperature sweep's single thermalization cascade. |
 | `vasp_submit.slurm`, `vasp_643std_submit.slurm` | VASP (`vasp_std`); they differ in the PMIx version `srun` uses. |

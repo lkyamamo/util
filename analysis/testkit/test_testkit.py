@@ -110,3 +110,39 @@ def test_alpha_cristobalite_lattice():
     nearest = np.linalg.norm(d, axis=2).min()
     # Si-O bond in alpha-cristobalite: 1.60-1.61 A (Downs & Palmer, Am. Mineral. 79, 9 (1994)).
     assert 1.59 < nearest < 1.63
+
+
+def test_log_writer_read_by_simledger(tmp_path):
+    """Independent reader: simledger's LAMMPS parser finds every run, row and value write_log wrote."""
+    from testkit import ledger_parser
+    from testkit.lammps_io import write_log
+
+    parse_log_stream = ledger_parser("lammps").parse_log_stream
+
+    columns = ["Step", "Temp", "PotEng", "KinEng", "TotEng", "Press", "Volume"]
+    runs = [(columns, [[s, 300.0 + s, -1.0, 2.0, 1.0, 5.0, 10.0] for s in range(0, 50, 10)]),
+            (columns, [[s, 400.0 + s, -2.0, 3.0, 1.0, 6.0, 10.0] for s in range(40, 100, 10)])]
+    write_log(tmp_path / "log.lammps", runs)
+    with open(tmp_path / "log.lammps") as f:
+        segments = [s for s in parse_log_stream(f)["segments"] if s.get("thermo")]
+    assert [s["thermo_rows"] for s in segments] == [5, 6]
+    assert segments[0]["thermo"]["Temp"]["first"] == 300.0 and segments[1]["thermo"]["Temp"]["last"] == 490.0
+
+
+def test_oszicar_writer_read_by_simledger(tmp_path):
+    """Independent reader: simledger's VASP parsers read write_oszicar's ionic lines back to the values set."""
+    from testkit import ledger_parser
+    from testkit.vasp_io import write_oszicar
+
+    vasp = ledger_parser("vasp")
+    oszicar_md, parse_oszicar = vasp.oszicar_md, vasp.parse_oszicar
+
+    steps = [{"N": n, "T": 300.0 + 2 * n, "E": -2384.1543 + n, "F": -2399.4930 + n, "E0": -2399.0516 + n,
+              "EK": 15.339, "SP": 0.0021, "SK": 0.000055} for n in range(1, 11)]
+    write_oszicar(tmp_path / "OSZICAR", steps)
+    text = (tmp_path / "OSZICAR").read_text()
+    last = parse_oszicar(text)
+    assert last["ionic_steps"] == 10 and last["T"] == 320.0
+    assert abs(last["F"] - steps[-1]["F"]) < 1e-4 and abs(last["E0"] - steps[-1]["E0"]) < 1e-4
+    md = oszicar_md(text.splitlines())
+    assert abs(md["T_mean"] - sum(s["T"] for s in steps[5:]) / 5) < 1e-9
