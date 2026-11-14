@@ -163,3 +163,30 @@ If only the trajectory file is given, defaults are derived from the number of fr
 ```
 
 Correlation length 5000 fs, new reference every 10 fs, 2.5 fs between frames, DOS computed up to 0.5 eV.
+
+---
+
+## Other sources in `src/`
+
+| File | What it does |
+|---|---|
+| `corr.cpp` | `qmd_corr.exe <pos_vel dir> <corr_length fs> <corr_interval fs> <dt fs/frame>` (needs Boost): water hydrogen-bond dynamics from one XYZ file per frame (`2.xyz_split.sh` makes them). Writes the rotational correlation of the molecular vectors (`rot_corr.dat`), the H-bond pair survival probability against time, H–O–H and O–H···O angle histograms, and the H-bond distance profile (`hb_profile.dat`). |
+| `nbr.cpp` | `nbr.exe <file>`: reads a neighbour-connection list (one line of neighbour indices per atom) and prints each atom's neighbour count and list. |
+| `histogram.cpp` | A Boost.Histogram example (`make h`), not part of any workflow. |
+| `bkup/msd.cpp`, `bkup/corr.cpp` | Older versions (`bkup/msd.cpp` differs only in the charge table). Backup copies are debt; git history has every version. |
+| `stat/` | A third copy of Kenichi's Fortran `stat` code (`main.f90`, `stat.f90`, `voxels.f90`; see `analysis/distributions/README.md`) and `plot.py`, which plots its `ba-*.dat` bond-angle files. Not part of the MSD pipeline. |
+
+## Verification
+
+No tests yet. Untested: `lammps_custom_to_input_xyz.py`, `1.robust_lammps_to_input_xyz.py`, `2.xyz_split.sh`,
+`run.sh`, `msd.cpp`, `corr.cpp`, `nbr.cpp`, `histogram.cpp`, and in `stat/`: `main.f90`, `stat.f90`, `voxels.f90`,
+`plot.py`. The old copies `bkup/msd.cpp` and `bkup/corr.cpp` are not maintained.
+
+`analysis/distributions/20260608_GrNrBaSqw/vdos.py` and `msd.py` reproduce `msd.cpp`'s VACF cosine transform and
+MSD by default, so when plan 3 tests those scripts, `msd.cpp` is their independent implementation. Plan 2 adds
+known-answer and ASE cross-check tests for `lammps_custom_to_input_xyz.py` when the second converter is merged into it.
+
+### Last verified
+
+- none: no test covers this folder yet
+

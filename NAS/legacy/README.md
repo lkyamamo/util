@@ -1,4 +1,8 @@
-# NAS Transfer Scripts
+# NAS Transfer Scripts (legacy)
+
+Superseded by `NAS/pipeline/nas.sh`; kept for reference. `TUTORIAL.md` walks through using them and
+`FILE_STRUCTURE.md` describes their layout. `directory_list.txt`, `file_list.txt`, `large_directory_list.txt`,
+`manifest_1020-rxmd-algo.tsv` and `status/` are the inputs and state of past transfers.
 
 A collection of bash scripts for transferring data between USC HPC cluster and local NAS storage.
 
@@ -201,3 +205,12 @@ All scripts include:
 - SSH key-based authentication to HPC
 - `rsync` on both local and remote systems
 - `awk` for manifest processing
+
+## Verification
+
+No tests; these scripts are no longer used. Untested: `config.sh`, `create_manifest.sh`, `rsync_list.sh`,
+`upload_directory.sh`, `process_large_directories.sh`.
+
+### Last verified
+
+- none: superseded, not tested

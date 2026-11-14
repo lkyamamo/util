@@ -104,3 +104,14 @@ applies to all six calculations rather than the two they covered.
 3. Add a row to `CALCULATIONS` with its switch and the CSV kinds it needs.
 4. Add the switch to `plot_pipeline.conf` and to the pre-declare list in
    `plot_pipeline.sh`.
+
+## Verification
+
+No tests yet. Untested: `plot_distributions.py`, `plot_pipeline.sh`. Figures are checked by eye; a test would build
+each kind of CSV with known curves and check that one figure per quantity is written, in the dated directory the CSV
+names.
+
+### Last verified
+
+- none: no test covers this folder yet
+

@@ -1,6 +1,6 @@
 # MSD input converters
 
-Scripts here convert MD trajectories into `all.xyz`, the input format read by `calculations/codes/msd.cpp`.
+Scripts here convert MD trajectories into `all.xyz`, the input format read by `analysis/dynamics/src/msd.cpp`.
 
 ## Output format (`all.xyz`)
 
@@ -13,7 +13,8 @@ Each frame:
 ...
 ```
 
-Frames are concatenated in one file. Both scripts skip the first `10000` frames by default.
+Frames are concatenated in one file. `lammps_to_msd_input_xyz.py` skips the first `10000` frames by default
+(`start_timestep`); `lammps_custom_to_msd_input_xyz.py` keeps every frame (`start_frame = 0`, `end_frame = -1`).
 
 ---
 
@@ -67,3 +68,17 @@ dump_modify 1 element O H
 ```
 
 Lattice parameters are taken from `ITEM: BOX BOUNDS` each frame.
+
+`lammps_to_msd_input_xyz.ipynb` is the hand-driven version of `lammps_to_msd_input_xyz.py`.
+`lammps_custom_to_msd_input_xyz.py` differs from `analysis/dynamics/lammps_custom_to_input_xyz.py` in six lines;
+`plans/consolidate-analysis-code.md` merges them.
+
+## Verification
+
+No tests yet. Untested: `lammps_to_msd_input_xyz.py`, `lammps_custom_to_msd_input_xyz.py`. Plan 2 adds a
+known-answer test (a dump with set positions and velocities, compared field by field) and an ASE cross-check when the
+converter moves to `analysis/dynamics/`.
+
+### Last verified
+
+- none: no test covers this folder yet

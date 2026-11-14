@@ -111,3 +111,16 @@ Only comments differ (they point at this directory's script names). `diff` them
 when either side changes — the pipeline copies its analysis scripts from
 `20260617_dielectric_multi_traj/`, so a fix made there does not reach this
 directory on its own.
+
+## Verification
+
+No tests yet. Untested: `2.calc_mpi.py`, `3.dipole_std.py`. `dielectric-production.input` also sums q·r over
+unwrapped coordinates inside LAMMPS and writes it at the dump cadence, for direct comparison with
+`2.calc_mpi.py`'s per-frame dipoles: a cross-check you read off the output, not an automated test. Plan 2 replaces
+both scripts with one tested copy in `analysis/dielectric/` (known-answer water boxes, the fluctuation formula by
+hand, and that LAMMPS sum as the independent implementation).
+
+### Last verified
+
+- none: no test covers this folder yet
+

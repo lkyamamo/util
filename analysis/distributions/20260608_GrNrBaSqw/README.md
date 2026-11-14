@@ -22,6 +22,7 @@ frame of `dump.lammpstrj`, for element labels).
 | `vdos.py` | Vibrational density of states (aligned with `analysis/dynamics/src/msd.cpp` by default) | `vdos.csv`, `<date>_vdos/` |
 | `msd.py` | Mean square displacement and self-diffusion coefficient (10⁻⁵ cm²/s) per element | `msd.csv`, `<date>_msd/` |
 | `vdos_dynmat.py` | Vibrational density of states from the LAMMPS dynamical matrix — harmonic, 0 K, no trajectory; optionally the stretch/bend/rock band assignment, participation ratio and boson peak | `vdos_dynmat.csv`, `vdos_dynmat_modes.csv`, `<date>_vdos_dynmat/` |
+| `sampling_check.py` | Sizes a run **before** submitting it: reads the same environment variables as the pipeline and predicts each script's sampling number M (the error it implies) and runtime, so a configuration is checked without restating it | printed only |
 
 ### Plots: a separate pipeline
 
@@ -65,26 +66,6 @@ table at startup rather than drawn, which is the check that actually catches a
 wrong normalization. A composite is written only where the combination is itself
 the result (`wright_composite.png`, `character_composite.png`, the
 `all_curves` / `all_species` overlays), and is named so it reads as one.
-
----|---|
-| `<CALC>_PLOT_DIR` | Directory basename; the `YYYYMMDD_` prefix is added by both the runner and the script. **Empty disables plotting** for that calculation, leaving only its CSV. Through `submit_pipeline.sh` spell it `none`, since blank there already means "leave the default in effect". |
-| `<CALC>_PLOT_STYLE` | `analysis` (default: titled, labelled, y ticks) or `publication` (heavy lines and spines, large bold labels, no y ticks). |
-
-`publication` is the styling the separate `rdf_freud_plot.py` / `bad_freud_plot.py` pass used to
-apply. Those two scripts are **gone** — restyling is a setting on the main scripts now, and it
-covers all six calculations rather than only two.
-
-A composite figure survives only where the combination *is* the result, and each is named so it
-reads as one: `wright_composite.png` (T(r) broadened, raw and baseline together),
-`character_composite.png` (stretch/bend/rock against the total — a band assignment is made by
-reading them against each other), and the `all_curves.png` / `all_species.png` overlays in
-`vdos`, `dsf` and `msd`.
-
-**No reference lines are drawn.** An individual plot carries its curve and nothing else — no
-`g(r) = 1` line, no baseline under `T(r)`. Wright's `T⁰(r)` is a quantity in its own right and
-gets its own file, since its slope `4πρΣw` is the check the comparison turns on. The asymptotic
-limit each convention column should approach is *printed* by the convention table at startup
-rather than drawn, which is the check that actually catches a wrong normalization.
 
 ---
 
@@ -805,3 +786,20 @@ trusting the spectrum. Two other checks worth doing once on a new system: the
 reported `max|D - D.T| / max|D|` should be small, and the spectrum should be
 stable across `DYNMAT_DISPLACEMENT` of 1e-5 to 1e-3 (too small is numerical
 noise, too large samples anharmonicity).
+
+---
+
+## Verification
+
+No tests yet: plan 3 backfills them (known-answer systems from `analysis/testkit/`, invariants, the Kenichi Fortran
+`stat` code in `analysis/distributions/` and OVITO as independent implementations, and regression baselines on a real
+trajectory). Until then the checks are the ones each script prints at run time: the convention table's asymptotic
+limits (`rdf_freud.py`), the dynasor scattering-length cross-check (`dsf.py`), the sampling number M (every script),
+and the dynamical-matrix symmetry (`vdos_dynmat.py`).
+
+Untested: `rdf_freud.py`, `bad_freud.py`, `dsf.py`, `vdos.py`, `msd.py`, `vdos_dynmat.py`, `sampling_check.py`,
+`distribution_run.sh`.
+
+### Last verified
+
+- none: no test covers this folder yet

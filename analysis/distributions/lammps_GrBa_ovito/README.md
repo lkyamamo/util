@@ -1,17 +1,25 @@
-execution order:
+# lammps_GrBa_ovito: water g(r), bond angles and S(q) with OVITO
 
-NEED TO CHANGE
+`1.ovito_GrBa.py` reads `../all_lammps.xyz` (LAMMPS xyz dump, types 1 = O, 2 = H) and, averaged over the last
+`frame_count` frames, computes:
 
-2.nitish_ovito_gr.py
-	change num_frames to how many frames you want to use. will take last num_frames to calculate
-	change cutoff_distance to distance where g(r) will be measured till
-	change num_bins for resolution of plot (more bins = more resolution) 
+- partial g(r) for every pair, their neutron-weighted sum and the total g(r) → `gr.csv`
+- bond-angle distributions with the bond cutoffs in `ba_cutoffs` → `ba.csv`
+- partial and Faber–Ziman structure factors (Debye mode) → `sf.csv`
 
-descriptions
-1.last_n_frames.sh
-	takes i the "all_lammps.xyz" file and outputs "last_{n}.xyz" file
-	"all_lammps.xyz" in lammps xyz format for dump of all timesteps. 
-	this will take the last n steps and put that into a file
+Edit the block marked `### CHANGE THESE PARAMETERS ###` at the top (frames, type mapping, concentrations, bins and
+cutoffs) and run it with `python 1.ovito_GrBa.py` from a directory beside the trajectory. The neutron weights use
+the deuterium scattering length for H.
 
-2.nitish_ovito_gr.py
-	uses ovito to input the last_{n}.xyz file and calculates g(r) from it
+The total-g(r) block appends the partial block's averaging modifier to its own pipeline; the one it creates
+(`total_gr_averaging_modifier`) is never used. Both pipelines read the same file, so the frame window should match.
+
+`test.py` is a scratch check of pandas column normalization, unrelated to the analysis.
+
+## Verification
+
+No tests yet. Untested: `1.ovito_GrBa.py`, `test.py` (despite its name, not a test of anything here).
+
+### Last verified
+
+- none: no test covers this folder yet

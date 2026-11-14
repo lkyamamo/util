@@ -7,6 +7,9 @@ Research workflows for LAMMPS/VASP/QXMD molecular dynamics of silica and water o
 data to the NAS. Organized by workflow stage, not as one package. Most code runs on the cluster from
 `/home1/lkyamamo/util`; the Mac checkout is for editing, plotting and visualization.
 
+`README.md` is the overview of what the repository does and its common workflows. Every folder with code has a
+README saying what each file does and how it is verified (`## Verification`, ending in a `### Last verified` block).
+
 ## Repo map
 
 - `md_setup/` — build MD inputs: bubbles (`md_setup/create_bubble/`), ring and water permeation paths
