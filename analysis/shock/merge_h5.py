@@ -34,9 +34,13 @@ def crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
     ylo           = float(out.attrs['ylo'])
     zlo           = float(out.attrs['zlo'])
 
+    grp = out.require_group('crater')
+    # written frame by frame: (T, nx, ny, nz) is too large to hold for big grids
+    crater_mask_ds = grp.create_dataset('si_crater_mask', shape=(T, nx, ny, nz), dtype=np.uint8,
+                                        chunks=(1, nx, ny, nz), fillvalue=0)
+
     ref_x_arr       = np.full(T,          np.nan, dtype=np.float32)
     depth_map_arr   = np.full((T, ny, nz), np.nan, dtype=np.float32)
-    crater_mask_arr = np.zeros((T, nx, ny, nz),    dtype=np.uint8)
     sc_arr          = np.full((T, 3),     np.nan, dtype=np.float32)
     sr_arr          = np.full(T,          np.nan, dtype=np.float32)
     depth_arr       = np.full(T,          np.nan, dtype=np.float32)
@@ -71,7 +75,7 @@ def crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
             hits = np.where(col == 1)[0]
             if hits.size:
                 cm[hits[0], iy, iz] = 1
-        crater_mask_arr[t] = cm
+        crater_mask_ds[t] = cm
 
         # constrained sphere fit (fixed cy=sphere_cy, cz=sphere_cz)
         y_coords = (iy_idx + 0.5) * voxel_size + ylo
@@ -106,10 +110,8 @@ def crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
 
         print(f"  t={t}: depth={depth:.2f} Å  R={R:.2f} Å  crater_r={crater_radius:.2f} Å  cx={cx:.1f}")
 
-    grp = out.require_group('crater')
     grp.create_dataset('reference_x',    data=ref_x_arr)
     grp.create_dataset('depth_map',      data=depth_map_arr)
-    grp.create_dataset('si_crater_mask', data=crater_mask_arr)
     grp.create_dataset('sphere_center',  data=sc_arr)
     grp.create_dataset('sphere_radius',  data=sr_arr)
     grp.create_dataset('depth',          data=depth_arr)
@@ -120,6 +122,59 @@ def crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
     grp.attrs['sphere_cz']        = sphere_cz
 
     print(f"Crater analysis complete for {T} frames.")
+
+
+def finalize_jet_tip(stack_tip, stack_mode, si_max_x, voxel_size):
+    """The jet tip per frame from every rod stack's per-frame tip and mode.
+
+    stack_tip, stack_mode: (T, S) from voxel_analysis.stack_tips (mode 0 none, 1 bubble wall,
+    2 compressed water). si_max_x: (T,). Returns (tip (T,), mode (T,), collided (T,),
+    bubble_stacks (S,)).
+
+    - Only stacks with a gap (mode 1) in the first frame are used (bubble stacks).
+    - Freeze: the frame where a stack first goes from mode 1 to mode 2 reports that stack's
+      previous tip, mode 3 (the water may not look compressed yet at the moment of collapse).
+    - The frame tip is the smallest bubble-stack tip, with that stack's mode.
+    - Stop: once the tip's voxel holds or touches the highest Si (tip <= si_max_x + 1.5
+      voxels), the tip is NaN and collided is set for that frame and every later one.
+    """
+    tips = np.array(stack_tip, dtype=np.float64)
+    modes = np.array(stack_mode, dtype=np.int8)
+    T, S = tips.shape
+    bubble = modes[0] == 1 if T else np.zeros(S, dtype=bool)
+    if T and not bubble.any():
+        print("WARNING: no rod stack shows the bubble (a gap) in the first frame; "
+              "jet tip is NaN throughout", file=sys.stderr)
+    frozen = np.zeros(S, dtype=bool)
+    for t in range(1, T):
+        switch = bubble & ~frozen & (modes[t - 1] == 1) & (modes[t] == 2)
+        tips[t, switch] = tips[t - 1, switch]
+        modes[t, switch] = 3
+        frozen |= switch
+
+    tip = np.full(T, np.nan)
+    mode = np.zeros(T, dtype=np.int8)
+    for t in range(T):
+        cand = np.where(bubble & np.isfinite(tips[t]), tips[t], np.inf)
+        if np.isfinite(cand).any():
+            k = int(np.argmin(cand))
+            tip[t], mode[t] = tips[t, k], modes[t, k]
+        elif (bubble & (modes[t] == 2)).any() and frozen.any():
+            print(f"WARNING: frame {t}: bubble collapsed but no water above the compressed "
+                  "threshold; jet tip is NaN", file=sys.stderr)
+
+    collided = np.zeros(T, dtype=np.uint8)
+    hit = np.nonzero(np.isfinite(tip) & (tip <= np.asarray(si_max_x) + 1.5 * voxel_size))[0]
+    if hit.size:
+        t0 = int(hit[0])
+        collided[t0:] = 1
+        tip[t0:] = np.nan
+        mode[t0:] = 0
+    return tip, mode, collided, bubble
+
+
+# attributes that must agree between frames for the merge to make sense
+GRID_ATTRS = ('nx', 'ny', 'nz', 'xlo', 'xhi', 'ylo', 'yhi', 'zlo', 'zhi', 'voxel_size')
 
 
 def merge(output_dir, final_h5, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz):
@@ -136,17 +191,33 @@ def merge(output_dir, final_h5, initial_cutoff, secondary_cutoff, sphere_cy, sph
 
         for i, path in enumerate(files):
             with h5py.File(path, 'r') as src:
-                for name in src:
-                    data = src[name][()]
-                    if i == 0:
-                        shape = (T,) + data.shape
-                        out.create_dataset(name, shape=shape, dtype=data.dtype)
-                        for key, val in src.attrs.items():
-                            out.attrs[key] = val
-                    out[name][i] = data
+                if i == 0:
+                    first = {k: src.attrs[k] for k in GRID_ATTRS}
+                    names = sorted(src)
+                    for key, val in src.attrs.items():
+                        out.attrs[key] = val
+                    for name in names:
+                        ds = src[name]
+                        chunks = (1,) + ds.shape if ds.shape else None
+                        out.create_dataset(name, shape=(T,) + ds.shape, dtype=ds.dtype, chunks=chunks)
+                else:
+                    differ = [k for k in GRID_ATTRS if not np.isclose(src.attrs[k], first[k])]
+                    if differ or sorted(src) != names:
+                        raise SystemExit(f"{path} does not match the first frame's grid or "
+                                         f"datasets (differs in {differ or 'datasets'})")
+                for name in names:
+                    out[name][i] = src[name][()]
                 out['timestep'][i] = src.attrs['timestep']
             if (i + 1) % 50 == 0 or (i + 1) == T:
                 print(f"  {i + 1}/{T}")
+
+        tip, mode, collided, bubble = finalize_jet_tip(
+            out['jet_stack_tip_x'][()], out['jet_stack_mode'][()], out['si_max_x'][()],
+            float(out.attrs['voxel_size']))
+        out.create_dataset('jet_tip_x', data=tip)
+        out.create_dataset('jet_tip_mode', data=mode)
+        out.create_dataset('jet_collided', data=collided)
+        out.create_dataset('jet_bubble_stacks', data=bubble)
 
         crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
 

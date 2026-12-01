@@ -1,52 +1,55 @@
-import numpy as np
-import pyvista as pv
+"""Interactive 3D voxel viewer for trajectory.h5 (from merge_h5.py).
+
+    python shock_vis_pyvista.py trajectory.h5
+
+Frames are read from the file one at a time, so the trajectory never has to fit in memory.
+The analysis stores raw values; smoothing exists only here, for display, toggled with 'b':
+a NaN-aware 7-voxel box filter (smooth_3d). For density and number density an empty voxel
+counts as 0 rather than NaN, so voids stay visible instead of being filled in by their
+neighbours. Empty voxels (voxel_type 0) are never drawn.
+"""
+
+import argparse
+
 import h5py
+import numpy as np
+from scipy.ndimage import uniform_filter
 
 VOXEL_SIZE = 1.0
 VOXEL_GAP  = 0.05   # fractional gap between voxels
-#FILEPATH   = "/tmp/shock_vis_verify.h5"
-FILEPATH  = '/scratch1/lkyamamo/finalized-bubble-collapse/analysis/small_interface/voxel_0147/trajectory.h5'
 
-PROPERTIES = ['density', 'pressure', 'virial_pressure', 'temperature',
+PROPERTIES = ['density', 'pressure', 'virial_pressure', 'flow_pressure', 'temperature',
               'avg_speed', 'avg_O_speed', 'voxel_type', 'v_COM']
 
-# Additional properties shown only in the voxel info panel (not cycled
-# through with Up/Down or used for the colored mesh display)
-INFO_EXTRA_PROPERTIES = ['number_density']
+# Shown only in the voxel info panel (not cycled with Up/Down)
+INFO_EXTRA_PROPERTIES = ['number_density', 'water_density']
 
-ZERO_BASED_RANGE_PROPERTIES = {'density', 'temperature', 'avg_speed', 'avg_O_speed'}
+ZERO_BASED_RANGE_PROPERTIES = {'density', 'temperature', 'avg_speed', 'avg_O_speed', 'flow_pressure'}
+
+# Properties where an empty voxel is 0 (not undefined) when smoothing
+EMPTY_IS_ZERO = {'density', 'number_density'}
+
+SMOOTH_KERNEL_SIZE = 7   # voxels per axis: 3 neighbours each side + itself
 
 # Percentile clip for auto display ranges: e.g. 1.0 uses 1st-99th percentile.
-# Set to 0.0 to use true min/max (may bunch up if outliers exist).
 PERCENTILE_CLIP = 1.0
+RANGE_SAMPLE_FRAMES = 8  # frames sampled to set the colour ranges
 
 # Optional per-property display range in real units: (min, max) or None to use data range
 PROPERTY_DISPLAY_RANGES = {
-    'density':         None,
-    'pressure':        None,
-    'virial_pressure': None,
-    'temperature':     (0,1000),
-    'avg_speed':       None,
-    'avg_O_speed':     None,
-    'voxel_type':      None,
-    'v_COM':           None,
+    'temperature': (0, 1000),
 }
 
-# Playback speed options in ms per frame (lower = faster)
 PLAY_SPEEDS_MS = [500, 250, 100, 50, 20]
 
-# Velocity arrow length range in display units.
-# Largest-magnitude voxel → ARROW_LENGTH_MAX; smallest → ARROW_LENGTH_MIN.
 ARROW_LENGTH_MIN = 0.5
 ARROW_LENGTH_MAX = 3.0
 
-# cube corner offsets (unit cube, scaled by half_size later)
 _CORNERS = np.array([
     [-1,-1,-1],[+1,-1,-1],[+1,+1,-1],[-1,+1,-1],
     [-1,-1,+1],[+1,-1,+1],[+1,+1,+1],[-1,+1,+1],
 ], dtype=np.float32) * 0.5
 
-# 6 faces (quads), each referencing 4 of the 8 corners
 _FACES = np.array([
     [0,3,2,1],[4,5,6,7],  # -z, +z
     [0,1,5,4],[3,7,6,2],  # -y, +y
@@ -61,6 +64,7 @@ KEY_HELP = (
     "f / g          : faster / slower playback\n"
     "0-9 + Return   : jump to timestep\n"
     "Escape         : cancel jump input\n"
+    "b              : toggle smoothing (display only)\n"
     "--- Voxel Filter ---\n"
     "t              : toggle voxel type filter\n"
     "] / [          : increase / decrease voxel type\n"
@@ -88,41 +92,100 @@ KEY_HELP = (
 )
 
 
+# -----------------------------------------------------------------------
+# smoothing (display only)
+
+def smooth_3d(arr):
+    """NaN-aware box smoothing: each voxel becomes the mean of the non-NaN voxels in the
+    SMOOTH_KERNEL_SIZE³ box around it; a voxel with no non-NaN neighbour stays NaN."""
+    nan_mask = np.isnan(arr)
+    filled   = np.where(nan_mask, 0.0, arr)
+    weights  = np.where(nan_mask, 0.0, 1.0)
+    smoothed = uniform_filter(filled,  size=SMOOTH_KERNEL_SIZE, mode='constant', cval=0.0)
+    counts   = uniform_filter(weights, size=SMOOTH_KERNEL_SIZE, mode='constant', cval=0.0)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.where(counts > 0, smoothed / counts, np.nan).astype(arr.dtype)
+
+
+def smooth_for_display(prop, arr, voxel_type):
+    """Smoothed copy of one frame of a property. Empty voxels count as 0 for the
+    EMPTY_IS_ZERO properties and are skipped (NaN-aware) for the rest; voxel_type is
+    categorical and returned unchanged."""
+    if prop == 'voxel_type':
+        return arr
+    if prop == 'v_COM':
+        out = np.empty_like(arr)
+        for i in range(3):
+            out[..., i] = smooth_3d(arr[..., i])
+        return out
+    if prop in EMPTY_IS_ZERO:
+        arr = np.where(voxel_type == 0, 0.0, arr).astype(arr.dtype)
+    return smooth_3d(arr)
+
+
+class FrameSource:
+    """One frame at a time from the open trajectory, raw or smoothed, cached per frame."""
+
+    def __init__(self, h5):
+        self.h5 = h5
+        self.smoothed = False
+        self._t = None
+        self._cache = {}
+
+    def get(self, prop, t):
+        if t != self._t:
+            self._t, self._cache = t, {}
+        key = (prop, self.smoothed)
+        if key not in self._cache:
+            raw = np.asarray(self.h5[prop][t])
+            if self.smoothed:
+                raw = smooth_for_display(prop, raw, np.asarray(self.h5['voxel_type'][t]))
+            self._cache[key] = raw
+        return self._cache[key]
+
+
 class VoxelGrid:
-    def __init__(self, data, opt):
-        self.data = data
-        self.ntimesteps, self.nx, self.ny, self.nz = data['density'].shape
+    def __init__(self, h5, properties):
+        self.frames = FrameSource(h5)
+        self.properties = properties
+        self.ntimesteps, self.nx, self.ny, self.nz = h5['density'].shape
         self.current_property  = 'density'
         self.current_timestep  = 0
         self.voxel_type_filter = None
 
-        # slicing
         self.slice_enabled   = False
         self.slice_axis      = 'xy'
         self.slice_center    = 0
         self.slice_thickness = 1
 
-        # optional overlay data
-        self.si_surface          = opt.get('si_surface')           # (T, ny, nz) Å
-        self.si_surface_mask     = opt.get('si_surface_mask')      # (T, nx, ny, nz) uint8
-        self.si_crater_mask      = opt.get('crater/si_crater_mask')# (T, nx, ny, nz) uint8
-        self.crater_reference_x  = opt.get('crater/reference_x')  # (T,) Å
-        self.crater_sphere_center= opt.get('crater/sphere_center') # (T, 3) Å
-        self.crater_sphere_radius= opt.get('crater/sphere_radius') # (T,) Å
+        def opt(name):
+            return h5[name] if name in h5 else None
+        self.si_surface           = opt('si_surface')               # (T, ny, nz) Å
+        self.si_surface_mask      = opt('si_surface_mask')          # (T, nx, ny, nz)
+        self.si_crater_mask       = opt('crater/si_crater_mask')    # (T, nx, ny, nz)
+        self.crater_reference_x   = opt('crater/reference_x')       # (T,) Å
+        self.crater_sphere_center = opt('crater/sphere_center')     # (T, 3) Å
+        self.crater_sphere_radius = opt('crater/sphere_radius')     # (T,) Å
 
-        # coordinate conversion: Å → display (display = voxel index * VOXEL_SIZE)
-        self.xlo            = opt.get('xlo', 0.0)
-        self.ylo            = opt.get('ylo', 0.0)
-        self.zlo            = opt.get('zlo', 0.0)
-        self.voxel_size_real= opt.get('voxel_size_real', 10.0)
+        self.xlo = float(h5.attrs.get('xlo', 0.0))
+        self.ylo = float(h5.attrs.get('ylo', 0.0))
+        self.zlo = float(h5.attrs.get('zlo', 0.0))
+        self.voxel_size_real = float(h5.attrs.get('voxel_size', 10.0))
 
-        # per-property data ranges
+        # colour ranges from a sample of frames (the whole trajectory may not fit in memory)
+        sample = np.unique(np.linspace(0, self.ntimesteps - 1,
+                                       min(RANGE_SAMPLE_FRAMES, self.ntimesteps)).astype(int))
         self.ranges = {}
-        for prop in PROPERTIES:
-            arr = data[prop]
-            if prop == 'v_COM':
-                arr = np.linalg.norm(arr, axis=-1)
-            valid = arr[~np.isnan(arr)]
+        for prop in properties:
+            vals = []
+            for t in sample:
+                arr = np.asarray(h5[prop][t])
+                if prop == 'v_COM':
+                    arr = np.linalg.norm(arr, axis=-1)
+                vals.append(arr[~np.isnan(arr)])
+            valid = np.concatenate(vals) if vals else np.array([0.0])
+            if valid.size == 0:
+                valid = np.array([0.0])
             if PERCENTILE_CLIP > 0.0:
                 lo = 0.0 if prop in ZERO_BASED_RANGE_PROPERTIES else float(np.percentile(valid, PERCENTILE_CLIP))
                 hi = float(np.percentile(valid, 100.0 - PERCENTILE_CLIP))
@@ -130,16 +193,12 @@ class VoxelGrid:
                 lo = 0.0 if prop in ZERO_BASED_RANGE_PROPERTIES else float(valid.min())
                 hi = float(valid.max())
             self.ranges[prop] = (lo, hi)
+        self.display_ranges = {p: PROPERTY_DISPLAY_RANGES.get(p) or self.ranges[p] for p in properties}
 
-        self.display_ranges = {}
-        for prop in PROPERTIES:
-            override = PROPERTY_DISPLAY_RANGES.get(prop)
-            self.display_ranges[prop] = override if override is not None else self.ranges[prop]
-
-        self.nan_mask = np.isnan(data['density']) | (data['voxel_type'] == 0)  # (T, nx, ny, nz)
+    def frame(self, prop, t=None):
+        return self.frames.get(prop, self.current_timestep if t is None else t)
 
     def angstrom_to_display(self, x, y, z):
-        """Convert real Å coordinates to display voxel coordinates."""
         dx = (x - self.xlo) / self.voxel_size_real * VOXEL_SIZE
         dy = (y - self.ylo) / self.voxel_size_real * VOXEL_SIZE
         dz = (z - self.zlo) / self.voxel_size_real * VOXEL_SIZE
@@ -151,12 +210,11 @@ class VoxelGrid:
     def radius_to_display(self, r):
         return r / self.voxel_size_real * VOXEL_SIZE
 
-    # ------------------------------------------------------------------
     def _compute_mask(self):
-        t    = self.current_timestep
-        mask = self.nan_mask[t].copy()
+        vtype = self.frame('voxel_type')
+        mask = vtype == 0
         if self.voxel_type_filter is not None:
-            mask |= (self.data['voxel_type'][t] != self.voxel_type_filter)
+            mask |= (vtype != self.voxel_type_filter)
         if self.slice_enabled:
             lo = self.slice_center - self.slice_thickness
             hi = self.slice_center + self.slice_thickness
@@ -185,25 +243,16 @@ class VoxelGrid:
         denom  = (hi - lo) if hi != lo else 1.0
         return np.clip((arr - lo) / denom, 0.0, 1.0)
 
-    # ------------------------------------------------------------------
-    def build_mesh(self, crater_colors=False):
-        """Build a PyVista PolyData for currently visible voxels.
-
-        Returns (mesh, lo, hi, is_categorical).
-        is_categorical=True when crater coloring overrides the property scalar.
-        """
+    def build_mesh(self, pv, crater_colors=False):
+        """PyVista PolyData of the visible voxels: (mesh, lo, hi, is_categorical)."""
         t    = self.current_timestep
         prop = self.current_property
 
-        use_categorical = (
-            crater_colors
-            and self.voxel_type_filter == 2
-            and self.si_surface_mask is not None
-        )
-
+        use_categorical = (crater_colors and self.voxel_type_filter == 2
+                           and self.si_surface_mask is not None)
         if use_categorical:
-            surf_mask = self.si_surface_mask[t]  # (nx, ny, nz)
-            crat_mask = self.si_crater_mask[t] if self.si_crater_mask is not None else None
+            surf_mask = np.asarray(self.si_surface_mask[t])
+            crat_mask = np.asarray(self.si_crater_mask[t]) if self.si_crater_mask is not None else None
             color_arr = np.zeros((self.nx, self.ny, self.nz), dtype=np.float32)
             color_arr[surf_mask == 1] = 1.0
             if crat_mask is not None:
@@ -211,23 +260,20 @@ class VoxelGrid:
             nan_mask_color = np.zeros((self.nx, self.ny, self.nz), dtype=bool)
             lo, hi = 0.0, 2.0
         else:
-            color_arr      = self._to_scalar(prop, self.data[prop][t].astype(np.float32))
+            color_arr      = self._to_scalar(prop, self.frame(prop).astype(np.float32))
             nan_mask_color = np.isnan(color_arr)
             lo, hi         = self.display_ranges[prop]
 
-        density_arr = self._normalize_density(self.data['density'][t].astype(np.float32))
-        mask    = self._compute_mask() | nan_mask_color | np.isnan(density_arr)
-        visible = ~mask
+        density_arr = self._normalize_density(self.frame('density').astype(np.float32))
+        visible = ~(self._compute_mask() | nan_mask_color | np.isnan(density_arr))
 
-        vox_idx = np.argwhere(visible)  # (N, 3)
+        vox_idx = np.argwhere(visible)
         N = len(vox_idx)
-
         if N == 0:
             return pv.PolyData(), lo, hi, use_categorical
 
         half    = VOXEL_SIZE * (1.0 - VOXEL_GAP) / 2.0
-        centers = (vox_idx + 0.5) * VOXEL_SIZE  # (N, 3)
-
+        centers = (vox_idx + 0.5) * VOXEL_SIZE
         points = (centers[:, np.newaxis, :] + _CORNERS[np.newaxis, :, :] * (half * 2)).reshape(-1, 3)
 
         base  = np.arange(N, dtype=np.int32) * 8
@@ -240,623 +286,432 @@ class VoxelGrid:
         faces_flat[4::5] = quads[:, 3]
 
         mesh = pv.PolyData(points.astype(np.float32), faces_flat)
-
-        ci, cj, ck      = vox_idx[:, 0], vox_idx[:, 1], vox_idx[:, 2]
-        color_per_vox   = color_arr[ci, cj, ck]
-        density_per_vox = density_arr[ci, cj, ck]
-
-        mesh.cell_data['scalars'] = np.repeat(color_per_vox,   6)
-        mesh.cell_data['alpha']   = np.clip(0.1 + 0.9 * np.repeat(density_per_vox, 6), 0.0, 1.0)
-
+        ci, cj, ck = vox_idx[:, 0], vox_idx[:, 1], vox_idx[:, 2]
+        mesh.cell_data['scalars'] = np.repeat(color_arr[ci, cj, ck], 6)
+        mesh.cell_data['alpha']   = np.clip(0.1 + 0.9 * np.repeat(density_arr[ci, cj, ck], 6), 0.0, 1.0)
         return mesh, lo, hi, use_categorical
 
 
 # -----------------------------------------------------------------------
-# load data
-with h5py.File(FILEPATH, 'r') as f:
-    full_data = {prop: np.array(f[prop]) for prop in PROPERTIES}
-    for prop in INFO_EXTRA_PROPERTIES:
-        if prop in f:
-            full_data[prop] = np.array(f[prop])
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('trajectory_h5', help="trajectory.h5 written by merge_h5.py")
+    args = p.parse_args(argv)
 
-    opt = {}
-    opt['xlo']            = float(f.attrs.get('xlo', 0.0))
-    opt['ylo']            = float(f.attrs.get('ylo', 0.0))
-    opt['zlo']            = float(f.attrs.get('zlo', 0.0))
-    opt['voxel_size_real']= float(f.attrs.get('voxel_size', 10.0))
+    import pyvista as pv
 
-    for key in ('si_surface', 'si_surface_mask'):
-        if key in f:
-            opt[key] = np.array(f[key])
+    h5 = h5py.File(args.trajectory_h5, 'r')
+    properties = [prop for prop in PROPERTIES if prop in h5]
+    info_props = properties + [prop for prop in INFO_EXTRA_PROPERTIES if prop in h5]
+    grid = VoxelGrid(h5, properties)
 
-    if 'crater' in f:
-        cg = f['crater']
-        for key in ('reference_x', 'si_crater_mask', 'sphere_center', 'sphere_radius'):
-            if key in cg:
-                opt[f'crater/{key}'] = np.array(cg[key])
+    pl = pv.Plotter(window_size=(1000, 800))
+    pl.set_background('white')
+    pl.enable_parallel_projection()
 
-grid = VoxelGrid(full_data, opt)
+    mesh, lo, hi, _ = grid.build_mesh(pv)
+    actor = [pl.add_mesh(mesh, scalars='scalars', clim=[lo, hi], cmap='coolwarm',
+                         show_scalar_bar=False, opacity='alpha')]
 
-# -----------------------------------------------------------------------
-# plotter setup
-pl = pv.Plotter(window_size=(1000, 800))
-pl.set_background('white')
-pl.enable_parallel_projection()
+    sbar = pl.add_scalar_bar(title=grid.current_property, n_labels=5, vertical=True,
+                             position_x=0.88, position_y=0.1, width=0.05, height=0.8,
+                             label_font_size=14, title_font_size=16, color='black')
+    pl.show_bounds(color='black', xtitle='X', ytitle='Y', ztitle='Z')
 
-mesh, lo, hi, is_cat = grid.build_mesh()
-actor = pl.add_mesh(
-    mesh,
-    scalars='scalars',
-    clim=[lo, hi],
-    cmap='coolwarm',
-    show_scalar_bar=False,
-    opacity='alpha',
-)
+    # face the XZ plane: camera at -Y looking +Y, Z up, so +X points right
+    _cx = grid.nx * VOXEL_SIZE / 2.0
+    _cy = grid.ny * VOXEL_SIZE / 2.0
+    _cz = grid.nz * VOXEL_SIZE / 2.0
+    pl.camera.focal_point = (_cx, _cy, _cz)
+    pl.camera.position    = (_cx, _cy - max(grid.nx, grid.nz) * VOXEL_SIZE * 3.0, _cz)
+    pl.camera.up          = (0.0, 0.0, 1.0)
 
-sbar = pl.add_scalar_bar(
-    title=grid.current_property,
-    n_labels=5,
-    vertical=True,
-    position_x=0.88,
-    position_y=0.1,
-    width=0.05,
-    height=0.8,
-    label_font_size=14,
-    title_font_size=16,
-    color='black',
-)
+    # state
+    current_timestep  = [0]
+    current_prop_idx  = [0]
+    voxel_type_filter = [None]
+    active_voxel_type = [1]
+    playing           = [False]
+    play_speed_idx    = [0]
+    jump_buffer       = ['']
+    timer_id          = [None]
+    help_visible      = [True]
 
-pl.show_bounds(color='black', xtitle='X', ytitle='Y', ztitle='Z')
+    density_opacity    = [True]
+    show_mesh          = [True]
+    show_surface_plane = [False]
+    show_sphere_cap    = [False]
+    crater_color_mode  = [False]
+    show_velocity_vecs = [False]
+    velocity_scale     = [1.0]
 
-# face the XZ plane: camera sits at -Y, looks in +Y, Z is up → +X goes right
-_cx = grid.nx * VOXEL_SIZE / 2.0
-_cy = grid.ny * VOXEL_SIZE / 2.0
-_cz = grid.nz * VOXEL_SIZE / 2.0
-pl.camera.focal_point = (_cx, _cy, _cz)
-pl.camera.position    = (_cx, _cy - max(grid.nx, grid.nz) * VOXEL_SIZE * 3.0, _cz)
-pl.camera.up          = (0.0, 0.0, 1.0)
+    selected_voxel = [None]
 
-# -----------------------------------------------------------------------
-# state
-current_timestep  = [0]
-current_prop_idx  = [0]
-voxel_type_filter = [None]
-active_voxel_type = [1]
-playing           = [False]
-play_speed_idx    = [0]
-jump_buffer       = ['']
-timer_id          = [None]
-help_visible      = [True]
+    surface_plane_actor = [None]
+    sphere_cap_actor    = [None]
+    velocity_actor      = [None]
 
-# overlay toggles
-density_opacity    = [True]   # True = opacity mapped from density, False = fully opaque
-show_mesh          = [True]
-show_surface_plane = [False]
-show_sphere_cap    = [False]
-crater_color_mode  = [False]
-show_velocity_vecs = [False]
-velocity_scale     = [1.0]   # global multiplier on top of [ARROW_LENGTH_MIN, ARROW_LENGTH_MAX] normalization
+    def _info_text():
+        speed_ms = PLAY_SPEEDS_MS[play_speed_idx[0]]
+        play_str = f"[PLAYING {speed_ms}ms/frame]" if playing[0] else "[paused]"
+        jump_str = f"  Jump: {jump_buffer[0]}_" if jump_buffer[0] else ''
+        smooth_str = "  [smoothed]" if grid.frames.smoothed else ""
+        return (f"Property : {grid.current_property}{smooth_str}\n"
+                f"Timestep : {grid.current_timestep} / {grid.ntimesteps - 1}  {play_str}{jump_str}")
 
-# voxel selection / inspection
-selected_voxel = [None]   # (ix, iy, iz) or None
+    def _voxel_info_text():
+        if selected_voxel[0] is None:
+            return ""
+        ix, iy, iz = selected_voxel[0]
+        if not (0 <= ix < grid.nx and 0 <= iy < grid.ny and 0 <= iz < grid.nz):
+            return ""
+        lines = [f"Voxel ({ix}, {iy}, {iz})"]
+        for prop in info_props:
+            val = grid.frame(prop)[ix, iy, iz]
+            if prop == 'v_COM':
+                vx, vy, vz = (float(v) for v in val)
+                lines.append(f"v_COM: ({vx:.2f}, {vy:.2f}, {vz:.2f})  |v|={float(np.linalg.norm(val)):.2f}")
+            elif prop == 'voxel_type':
+                lines.append(f"voxel_type: {int(val)}")
+            else:
+                lines.append(f"{prop}: {float(val):.4g}")
+        return "\n".join(lines)
 
-# overlay actors
-surface_plane_actor = [None]
-sphere_cap_actor    = [None]
-velocity_actor      = [None]
+    info_actor = pl.add_text(_info_text(), position='upper_left', font_size=12, color='black')
+    help_actor = pl.add_text(KEY_HELP, position='lower_left', font_size=10, color='black')
+    voxel_info_actor = pl.add_text(_voxel_info_text(), position='upper_right', font_size=11, color='black')
 
+    def _render():
+        pl.render()
+        pl.update()
 
-# -----------------------------------------------------------------------
-# text actors
-def _info_text():
-    speed_ms = PLAY_SPEEDS_MS[play_speed_idx[0]]
-    play_str = f"[PLAYING {speed_ms}ms/frame]" if playing[0] else "[paused]"
-    jump_str = f"  Jump: {jump_buffer[0]}_" if jump_buffer[0] else ''
-    return (f"Property : {grid.current_property}\n"
-            f"Timestep : {grid.current_timestep} / {grid.ntimesteps - 1}  {play_str}{jump_str}")
+    def _reference_x(t, allow_median):
+        if grid.crater_reference_x is not None:
+            val = float(grid.crater_reference_x[t])
+            if not np.isnan(val):
+                return val
+        if allow_median and grid.si_surface is not None:
+            val = float(np.nanmedian(grid.si_surface[t]))
+            if not np.isnan(val):
+                return val
+        return None
 
-def _voxel_info_text():
-    if selected_voxel[0] is None:
-        return ""
-    ix, iy, iz = selected_voxel[0]
-    t = grid.current_timestep
-    if not (0 <= ix < grid.nx and 0 <= iy < grid.ny and 0 <= iz < grid.nz):
-        return ""
-    lines = [f"Voxel ({ix}, {iy}, {iz})"]
-    for prop in PROPERTIES + INFO_EXTRA_PROPERTIES:
-        if prop not in grid.data:
-            continue
-        val = grid.data[prop][t, ix, iy, iz]
-        if prop == 'v_COM':
-            vx, vy, vz = (float(v) for v in val)
-            mag = float(np.linalg.norm(val))
-            lines.append(f"v_COM: ({vx:.2f}, {vy:.2f}, {vz:.2f})  |v|={mag:.2f}")
-        elif prop == 'voxel_type':
-            lines.append(f"voxel_type: {int(val)}")
-        else:
-            lines.append(f"{prop}: {float(val):.4g}")
-    return "\n".join(lines)
-
-
-info_actor = pl.add_text(_info_text(), position='upper_left', font_size=12, color='black')
-help_actor = pl.add_text(KEY_HELP, position='lower_left', font_size=10, color='black')
-voxel_info_actor = pl.add_text(_voxel_info_text(), position='upper_right', font_size=11, color='black')
-
-
-# -----------------------------------------------------------------------
-# overlay helpers
-
-def _update_surface_plane():
-    if surface_plane_actor[0] is not None:
-        pl.remove_actor(surface_plane_actor[0])
-        surface_plane_actor[0] = None
-
-    if not show_surface_plane[0]:
-        return
-
-    t = grid.current_timestep
-    ref_x_real = None
-    if grid.crater_reference_x is not None:
-        val = float(grid.crater_reference_x[t])
-        if not np.isnan(val):
-            ref_x_real = val
-    if ref_x_real is None and grid.si_surface is not None:
-        val = float(np.nanmedian(grid.si_surface[t]))
-        if not np.isnan(val):
-            ref_x_real = val
-    if ref_x_real is None:
-        return
-
-    ref_x_d = grid.x_angstrom_to_display(ref_x_real)
-    cy_d = grid.ny * VOXEL_SIZE / 2.0
-    cz_d = grid.nz * VOXEL_SIZE / 2.0
-
-    plane = pv.Plane(
-        center=(ref_x_d, cy_d, cz_d),
-        direction=(1, 0, 0),
-        i_size=grid.ny * VOXEL_SIZE * 1.5,
-        j_size=grid.nz * VOXEL_SIZE * 1.5,
-    )
-    surface_plane_actor[0] = pl.add_mesh(
-        plane, color='lightgray', opacity=0.4, show_scalar_bar=False, pickable=False,
-    )
-
-
-def _update_sphere_cap():
-    if sphere_cap_actor[0] is not None:
-        pl.remove_actor(sphere_cap_actor[0])
-        sphere_cap_actor[0] = None
-
-    if not show_sphere_cap[0]:
-        return
-
-    if grid.crater_sphere_center is None or grid.crater_sphere_radius is None:
-        return
-
-    t = grid.current_timestep
-    center = grid.crater_sphere_center[t]
-    radius = float(grid.crater_sphere_radius[t])
-
-    if np.any(np.isnan(center)) or np.isnan(radius):
-        return
-
-    ref_x_real = None
-    if grid.crater_reference_x is not None:
-        val = float(grid.crater_reference_x[t])
-        if not np.isnan(val):
-            ref_x_real = val
-    if ref_x_real is None:
-        return
-
-    cx_d, cy_d, cz_d = grid.angstrom_to_display(float(center[0]), float(center[1]), float(center[2]))
-    r_d    = grid.radius_to_display(radius)
-    ref_x_d = grid.x_angstrom_to_display(ref_x_real)
-
-    sphere = pv.Sphere(radius=r_d, center=(cx_d, cy_d, cz_d),
-                       theta_resolution=60, phi_resolution=60)
-    cap = sphere.clip(normal=(1, 0, 0), origin=(ref_x_d, cy_d, cz_d), invert=True)
-
-    if cap.n_points > 0:
-        sphere_cap_actor[0] = pl.add_mesh(
-            cap, color='coral', opacity=0.5, show_scalar_bar=False, pickable=False,
-        )
-
-
-def _update_velocity_vectors():
-    if velocity_actor[0] is not None:
-        pl.remove_actor(velocity_actor[0])
-        velocity_actor[0] = None
-
-    if not show_velocity_vecs[0]:
-        return
-
-    t = grid.current_timestep
-    visible = ~grid._compute_mask()
-
-    vox_idx = np.argwhere(visible)
-    if len(vox_idx) == 0:
-        return
-
-    ci, cj, ck = vox_idx[:, 0], vox_idx[:, 1], vox_idx[:, 2]
-    v_com = grid.data['v_COM'][t][ci, cj, ck]  # (N, 3)
-
-    valid_v = ~np.any(np.isnan(v_com), axis=1)
-    if not valid_v.any():
-        return
-
-    centers = ((vox_idx[valid_v] + 0.5) * VOXEL_SIZE).astype(np.float32)
-    v_com   = v_com[valid_v].astype(np.float32)
-    magnitudes = np.linalg.norm(v_com, axis=1).astype(np.float32)
-
-    # map magnitudes to arrow lengths in [ARROW_LENGTH_MIN, ARROW_LENGTH_MAX]
-    mag_min, mag_max = magnitudes.min(), magnitudes.max()
-    if mag_max > mag_min:
-        t_norm = (magnitudes - mag_min) / (mag_max - mag_min)
-    else:
-        t_norm = np.full_like(magnitudes, 0.5)
-    arrow_lengths = (ARROW_LENGTH_MIN + t_norm * (ARROW_LENGTH_MAX - ARROW_LENGTH_MIN)).astype(np.float32)
-
-    points = pv.PolyData(centers)
-    points['vectors']      = v_com
-    points['arrow_length'] = arrow_lengths
-    points['magnitude']    = magnitudes
-
-    arrows = points.glyph(orient='vectors', scale='arrow_length', factor=velocity_scale[0])
-    velocity_actor[0] = pl.add_mesh(
-        arrows, scalars='magnitude', cmap='coolwarm', show_scalar_bar=False, pickable=False,
-    )
-
-
-# -----------------------------------------------------------------------
-def refresh():
-    global actor
-    mesh, lo, hi, is_cat = grid.build_mesh(crater_colors=crater_color_mode[0])
-    pl.remove_actor(actor)
-
-    opacity = 'alpha' if density_opacity[0] else 1.0
-
-    if is_cat:
-        actor = pl.add_mesh(
-            mesh,
-            scalars='scalars',
-            clim=[0, 2],
-            cmap=['steelblue', 'orange', 'red'],
-            n_colors=3,
-            show_scalar_bar=False,
-            opacity=opacity,
-        )
-    else:
-        actor = pl.add_mesh(
-            mesh,
-            scalars='scalars',
-            clim=[lo, hi],
-            cmap='coolwarm',
-            show_scalar_bar=False,
-            opacity=opacity,
-        )
-        sbar.SetTitle(grid.current_property)
-        sbar.GetLookupTable().SetTableRange(lo, hi)
-
-    actor.SetVisibility(show_mesh[0])
-
-    _update_surface_plane()
-    _update_sphere_cap()
-    _update_velocity_vectors()
-
-    info_actor.SetText(2, _info_text())
-    voxel_info_actor.SetText(3, _voxel_info_text())
-    pl.render()
-    pl.update()
-
-
-def _set_timestep(t):
-    current_timestep[0] = max(0, min(t, grid.ntimesteps - 1))
-    grid.current_timestep = current_timestep[0]
-
-
-# -----------------------------------------------------------------------
-# playback timer
-iren = pl.iren
-vtk_iren = iren.interactor
-
-def _on_timer(obj, event):
-    if playing[0]:
-        if current_timestep[0] >= grid.ntimesteps - 1:
-            _stop_playback()
+    def _update_surface_plane():
+        if surface_plane_actor[0] is not None:
+            pl.remove_actor(surface_plane_actor[0])
+            surface_plane_actor[0] = None
+        if not show_surface_plane[0]:
             return
-        _set_timestep(current_timestep[0] + 1)
-        refresh()
+        ref_x_real = _reference_x(grid.current_timestep, allow_median=True)
+        if ref_x_real is None:
+            return
+        plane = pv.Plane(center=(grid.x_angstrom_to_display(ref_x_real),
+                                 grid.ny * VOXEL_SIZE / 2.0, grid.nz * VOXEL_SIZE / 2.0),
+                         direction=(1, 0, 0),
+                         i_size=grid.ny * VOXEL_SIZE * 1.5, j_size=grid.nz * VOXEL_SIZE * 1.5)
+        surface_plane_actor[0] = pl.add_mesh(plane, color='lightgray', opacity=0.4,
+                                             show_scalar_bar=False, pickable=False)
 
-vtk_iren.AddObserver('TimerEvent', _on_timer)
+    def _update_sphere_cap():
+        if sphere_cap_actor[0] is not None:
+            pl.remove_actor(sphere_cap_actor[0])
+            sphere_cap_actor[0] = None
+        if not show_sphere_cap[0]:
+            return
+        if grid.crater_sphere_center is None or grid.crater_sphere_radius is None:
+            return
+        t = grid.current_timestep
+        center = np.asarray(grid.crater_sphere_center[t])
+        radius = float(grid.crater_sphere_radius[t])
+        if np.any(np.isnan(center)) or np.isnan(radius):
+            return
+        ref_x_real = _reference_x(t, allow_median=False)
+        if ref_x_real is None:
+            return
+        cx_d, cy_d, cz_d = grid.angstrom_to_display(*(float(c) for c in center))
+        sphere = pv.Sphere(radius=grid.radius_to_display(radius), center=(cx_d, cy_d, cz_d),
+                           theta_resolution=60, phi_resolution=60)
+        cap = sphere.clip(normal=(1, 0, 0), origin=(grid.x_angstrom_to_display(ref_x_real), cy_d, cz_d),
+                          invert=True)
+        if cap.n_points > 0:
+            sphere_cap_actor[0] = pl.add_mesh(cap, color='coral', opacity=0.5,
+                                              show_scalar_bar=False, pickable=False)
 
+    def _update_velocity_vectors():
+        if velocity_actor[0] is not None:
+            pl.remove_actor(velocity_actor[0])
+            velocity_actor[0] = None
+        if not show_velocity_vecs[0]:
+            return
+        vox_idx = np.argwhere(~grid._compute_mask())
+        if len(vox_idx) == 0:
+            return
+        ci, cj, ck = vox_idx[:, 0], vox_idx[:, 1], vox_idx[:, 2]
+        v_com = grid.frame('v_COM')[ci, cj, ck]
+        valid_v = ~np.any(np.isnan(v_com), axis=1)
+        if not valid_v.any():
+            return
+        centers = ((vox_idx[valid_v] + 0.5) * VOXEL_SIZE).astype(np.float32)
+        v_com   = v_com[valid_v].astype(np.float32)
+        magnitudes = np.linalg.norm(v_com, axis=1).astype(np.float32)
+        mag_min, mag_max = magnitudes.min(), magnitudes.max()
+        if mag_max > mag_min:
+            t_norm = (magnitudes - mag_min) / (mag_max - mag_min)
+        else:
+            t_norm = np.full_like(magnitudes, 0.5)
+        arrow_lengths = (ARROW_LENGTH_MIN + t_norm * (ARROW_LENGTH_MAX - ARROW_LENGTH_MIN)).astype(np.float32)
+        points = pv.PolyData(centers)
+        points['vectors']      = v_com
+        points['arrow_length'] = arrow_lengths
+        points['magnitude']    = magnitudes
+        arrows = points.glyph(orient='vectors', scale='arrow_length', factor=velocity_scale[0])
+        velocity_actor[0] = pl.add_mesh(arrows, scalars='magnitude', cmap='coolwarm',
+                                        show_scalar_bar=False, pickable=False)
 
-def _start_playback():
-    playing[0] = True
-    timer_id[0] = vtk_iren.CreateRepeatingTimer(PLAY_SPEEDS_MS[play_speed_idx[0]])
-
-def _stop_playback():
-    playing[0] = False
-    if timer_id[0] is not None:
-        vtk_iren.DestroyTimer(timer_id[0])
-        timer_id[0] = None
-    info_actor.SetText(2, _info_text())
-    pl.render()
-    pl.update()
-
-def _restart_timer_if_playing():
-    if playing[0]:
-        _stop_playback()
-        _start_playback()
-
-
-# -----------------------------------------------------------------------
-# key callbacks
-
-def next_frame():
-    _stop_playback()
-    _set_timestep(current_timestep[0] + 1)
-    refresh()
-
-def prev_frame():
-    _stop_playback()
-    _set_timestep(current_timestep[0] - 1)
-    refresh()
-
-def toggle_play():
-    if playing[0]:
-        _stop_playback()
-    else:
-        _start_playback()
-    info_actor.SetText(2, _info_text())
-    pl.render()
-    pl.update()
-
-def faster():
-    play_speed_idx[0] = min(play_speed_idx[0] + 1, len(PLAY_SPEEDS_MS) - 1)
-    print(f"Playback speed: {PLAY_SPEEDS_MS[play_speed_idx[0]]} ms/frame")
-    _restart_timer_if_playing()
-    info_actor.SetText(2, _info_text())
-    pl.render()
-    pl.update()
-
-def slower():
-    play_speed_idx[0] = max(play_speed_idx[0] - 1, 0)
-    print(f"Playback speed: {PLAY_SPEEDS_MS[play_speed_idx[0]]} ms/frame")
-    _restart_timer_if_playing()
-    info_actor.SetText(2, _info_text())
-    pl.render()
-    pl.update()
-
-def _digit(d):
-    def _cb():
-        jump_buffer[0] += str(d)
+    def refresh():
+        mesh, lo, hi, is_cat = grid.build_mesh(pv, crater_colors=crater_color_mode[0])
+        pl.remove_actor(actor[0])
+        opacity = 'alpha' if density_opacity[0] else 1.0
+        if is_cat:
+            actor[0] = pl.add_mesh(mesh, scalars='scalars', clim=[0, 2],
+                                   cmap=['steelblue', 'orange', 'red'], n_colors=3,
+                                   show_scalar_bar=False, opacity=opacity)
+        else:
+            actor[0] = pl.add_mesh(mesh, scalars='scalars', clim=[lo, hi], cmap='coolwarm',
+                                   show_scalar_bar=False, opacity=opacity)
+            sbar.SetTitle(grid.current_property)
+            sbar.GetLookupTable().SetTableRange(lo, hi)
+        actor[0].SetVisibility(show_mesh[0])
+        _update_surface_plane()
+        _update_sphere_cap()
+        _update_velocity_vectors()
         info_actor.SetText(2, _info_text())
-        pl.render()
-        pl.update()
-    return _cb
+        voxel_info_actor.SetText(3, _voxel_info_text())
+        _render()
 
-def confirm_jump():
-    if jump_buffer[0]:
-        t = int(jump_buffer[0])
+    def _set_timestep(t):
+        current_timestep[0] = max(0, min(t, grid.ntimesteps - 1))
+        grid.current_timestep = current_timestep[0]
+
+    vtk_iren = pl.iren.interactor
+
+    def _on_timer(obj, event):
+        if playing[0]:
+            if current_timestep[0] >= grid.ntimesteps - 1:
+                _stop_playback()
+                return
+            _set_timestep(current_timestep[0] + 1)
+            refresh()
+
+    vtk_iren.AddObserver('TimerEvent', _on_timer)
+
+    def _start_playback():
+        playing[0] = True
+        timer_id[0] = vtk_iren.CreateRepeatingTimer(PLAY_SPEEDS_MS[play_speed_idx[0]])
+
+    def _stop_playback():
+        playing[0] = False
+        if timer_id[0] is not None:
+            vtk_iren.DestroyTimer(timer_id[0])
+            timer_id[0] = None
+        info_actor.SetText(2, _info_text())
+        _render()
+
+    def _restart_timer_if_playing():
+        if playing[0]:
+            _stop_playback()
+            _start_playback()
+
+    def _show_info():
+        info_actor.SetText(2, _info_text())
+        _render()
+
+    def next_frame():
+        _stop_playback(); _set_timestep(current_timestep[0] + 1); refresh()
+
+    def prev_frame():
+        _stop_playback(); _set_timestep(current_timestep[0] - 1); refresh()
+
+    def toggle_play():
+        if playing[0]:
+            _stop_playback()
+        else:
+            _start_playback()
+        _show_info()
+
+    def faster():
+        play_speed_idx[0] = min(play_speed_idx[0] + 1, len(PLAY_SPEEDS_MS) - 1)
+        print(f"Playback speed: {PLAY_SPEEDS_MS[play_speed_idx[0]]} ms/frame")
+        _restart_timer_if_playing(); _show_info()
+
+    def slower():
+        play_speed_idx[0] = max(play_speed_idx[0] - 1, 0)
+        print(f"Playback speed: {PLAY_SPEEDS_MS[play_speed_idx[0]]} ms/frame")
+        _restart_timer_if_playing(); _show_info()
+
+    def _digit(d):
+        def _cb():
+            jump_buffer[0] += str(d)
+            _show_info()
+        return _cb
+
+    def confirm_jump():
+        if jump_buffer[0]:
+            t = int(jump_buffer[0])
+            jump_buffer[0] = ''
+            _stop_playback(); _set_timestep(t); refresh()
+        else:
+            _show_info()
+
+    def cancel_jump():
         jump_buffer[0] = ''
-        _stop_playback()
-        _set_timestep(t)
+        _show_info()
+
+    def next_prop():
+        current_prop_idx[0] = (current_prop_idx[0] + 1) % len(properties)
+        grid.current_property = properties[current_prop_idx[0]]
         refresh()
-    else:
-        info_actor.SetText(2, _info_text())
-        pl.render()
-        pl.update()
 
-def cancel_jump():
-    jump_buffer[0] = ''
-    info_actor.SetText(2, _info_text())
-    pl.render()
-    pl.update()
+    def prev_prop():
+        current_prop_idx[0] = (current_prop_idx[0] - 1) % len(properties)
+        grid.current_property = properties[current_prop_idx[0]]
+        refresh()
 
-def next_prop():
-    current_prop_idx[0] = (current_prop_idx[0] + 1) % len(PROPERTIES)
-    grid.current_property = PROPERTIES[current_prop_idx[0]]
-    refresh()
+    def toggle_smoothing():
+        grid.frames.smoothed = not grid.frames.smoothed
+        refresh()
 
-def prev_prop():
-    current_prop_idx[0] = (current_prop_idx[0] - 1) % len(PROPERTIES)
-    grid.current_property = PROPERTIES[current_prop_idx[0]]
-    refresh()
-
-def toggle_voxel_filter():
-    if voxel_type_filter[0] is None:
-        voxel_type_filter[0] = active_voxel_type[0]
-    else:
-        voxel_type_filter[0] = None
-    grid.voxel_type_filter = voxel_type_filter[0]
-    refresh()
-
-def inc_voxel_type():
-    active_voxel_type[0] += 1
-    if voxel_type_filter[0] is not None:
-        voxel_type_filter[0] = active_voxel_type[0]
+    def toggle_voxel_filter():
+        voxel_type_filter[0] = active_voxel_type[0] if voxel_type_filter[0] is None else None
         grid.voxel_type_filter = voxel_type_filter[0]
         refresh()
 
-def dec_voxel_type():
-    active_voxel_type[0] -= 1
-    if voxel_type_filter[0] is not None:
-        voxel_type_filter[0] = active_voxel_type[0]
-        grid.voxel_type_filter = voxel_type_filter[0]
+    def _change_voxel_type(step):
+        active_voxel_type[0] += step
+        if voxel_type_filter[0] is not None:
+            voxel_type_filter[0] = active_voxel_type[0]
+            grid.voxel_type_filter = voxel_type_filter[0]
+            refresh()
+
+    def toggle_slice():
+        grid.slice_enabled = not grid.slice_enabled
+        if grid.slice_enabled:
+            grid.slice_center = grid.slice_axis_size // 2
         refresh()
 
-# slicing (moved from s to k)
-def toggle_slice():
-    grid.slice_enabled = not grid.slice_enabled
-    if grid.slice_enabled:
-        grid.slice_center = grid.slice_axis_size // 2
-    refresh()
+    def _slice_axis(axis, n):
+        grid.slice_axis = axis
+        grid.slice_center = n // 2
+        refresh()
 
-def slice_axis_yz():
-    grid.slice_axis = 'yz'; grid.slice_center = grid.nx // 2; refresh()
+    def slice_forward():
+        grid.slice_center = min(grid.slice_center + 1, grid.slice_axis_size - 1); refresh()
 
-def slice_axis_xz():
-    grid.slice_axis = 'xz'; grid.slice_center = grid.ny // 2; refresh()
+    def slice_backward():
+        grid.slice_center = max(grid.slice_center - 1, 0); refresh()
 
-def slice_axis_xy():
-    grid.slice_axis = 'xy'; grid.slice_center = grid.nz // 2; refresh()
+    def slice_thicker():
+        grid.slice_thickness += 1; refresh()
 
-def slice_forward():
-    grid.slice_center = min(grid.slice_center + 1, grid.slice_axis_size - 1); refresh()
+    def slice_thinner():
+        grid.slice_thickness = max(0, grid.slice_thickness - 1); refresh()
 
-def slice_backward():
-    grid.slice_center = max(grid.slice_center - 1, 0); refresh()
+    def toggle_density_opacity():
+        density_opacity[0] = not density_opacity[0]
+        refresh()
 
-def slice_thicker():
-    grid.slice_thickness += 1; refresh()
+    def toggle_mesh():
+        show_mesh[0] = not show_mesh[0]
+        actor[0].SetVisibility(show_mesh[0])
+        _render()
 
-def slice_thinner():
-    grid.slice_thickness = max(0, grid.slice_thickness - 1); refresh()
+    def toggle_surface_plane():
+        show_surface_plane[0] = not show_surface_plane[0]
+        _update_surface_plane(); _render()
 
-# overlay toggles
-def toggle_density_opacity():
-    density_opacity[0] = not density_opacity[0]
-    refresh()
+    def toggle_sphere_cap():
+        show_sphere_cap[0] = not show_sphere_cap[0]
+        _update_sphere_cap(); _render()
 
-def toggle_mesh():
-    show_mesh[0] = not show_mesh[0]
-    actor.SetVisibility(show_mesh[0])
-    pl.render()
-    pl.update()
+    def toggle_crater_colors():
+        crater_color_mode[0] = not crater_color_mode[0]
+        refresh()
 
-def toggle_surface_plane():
-    show_surface_plane[0] = not show_surface_plane[0]
-    _update_surface_plane()
-    pl.render()
-    pl.update()
+    def toggle_velocity_vectors():
+        show_velocity_vecs[0] = not show_velocity_vecs[0]
+        _update_velocity_vectors(); _render()
 
-def toggle_sphere_cap():
-    show_sphere_cap[0] = not show_sphere_cap[0]
-    _update_sphere_cap()
-    pl.render()
-    pl.update()
+    def _scale_velocity(factor):
+        velocity_scale[0] *= factor
+        print(f"Velocity arrow scale: {velocity_scale[0]:.3f}")
+        if show_velocity_vecs[0]:
+            _update_velocity_vectors(); _render()
 
-def toggle_crater_colors():
-    crater_color_mode[0] = not crater_color_mode[0]
-    refresh()
+    def toggle_help():
+        help_visible[0] = not help_visible[0]
+        help_actor.SetVisibility(help_visible[0])
+        _render()
 
-def toggle_velocity_vectors():
-    show_velocity_vecs[0] = not show_velocity_vecs[0]
-    _update_velocity_vectors()
-    pl.render()
-    pl.update()
+    def _set_camera_view(axis):
+        cx = grid.nx * VOXEL_SIZE / 2.0
+        cy = grid.ny * VOXEL_SIZE / 2.0
+        cz = grid.nz * VOXEL_SIZE / 2.0
+        dist = max(grid.nx, grid.ny, grid.nz) * VOXEL_SIZE * 3.0
+        offsets = {'+x': (-dist, 0, 0), '-x': (dist, 0, 0), '+y': (0, -dist, 0),
+                   '-y': (0, dist, 0), '+z': (0, 0, -dist), '-z': (0, 0, dist)}
+        ups = {'+x': (0, 0, 1), '-x': (0, 0, 1), '+y': (0, 0, 1), '-y': (0, 0, 1),
+               '+z': (0, 1, 0), '-z': (0, 1, 0)}
+        ox, oy, oz = offsets[axis]
+        pl.camera.focal_point = (cx, cy, cz)
+        pl.camera.position    = (cx + ox, cy + oy, cz + oz)
+        pl.camera.up          = ups[axis]
+        _render()
 
-def scale_velocity_down():
-    velocity_scale[0] *= 0.5
-    print(f"Velocity arrow scale: {velocity_scale[0]:.3f}")
-    if show_velocity_vecs[0]:
-        _update_velocity_vectors()
-        pl.render()
-        pl.update()
+    def _on_pick_point(point):
+        if point is None:
+            return
+        ix, iy, iz = (int(point[k] // VOXEL_SIZE) for k in range(3))
+        if not (0 <= ix < grid.nx and 0 <= iy < grid.ny and 0 <= iz < grid.nz):
+            return
+        selected_voxel[0] = (ix, iy, iz)
+        voxel_info_actor.SetText(3, _voxel_info_text())
+        _render()
 
-def scale_velocity_up():
-    velocity_scale[0] *= 2.0
-    print(f"Velocity arrow scale: {velocity_scale[0]:.3f}")
-    if show_velocity_vecs[0]:
-        _update_velocity_vectors()
-        pl.render()
-        pl.update()
+    def clear_voxel_selection():
+        selected_voxel[0] = None
+        voxel_info_actor.SetText(3, "")
+        _render()
 
-def toggle_help():
-    help_visible[0] = not help_visible[0]
-    help_actor.SetVisibility(help_visible[0])
-    pl.render()
-    pl.update()
-
-# camera view presets
-def _set_camera_view(axis):
-    cx = grid.nx * VOXEL_SIZE / 2.0
-    cy = grid.ny * VOXEL_SIZE / 2.0
-    cz = grid.nz * VOXEL_SIZE / 2.0
-    dist = max(grid.nx, grid.ny, grid.nz) * VOXEL_SIZE * 3.0
-    offsets = {
-        '+x': (-dist, 0, 0), '-x': (dist, 0, 0),
-        '+y': (0, -dist, 0), '-y': (0, dist, 0),
-        '+z': (0, 0, -dist), '-z': (0, 0, dist),
+    keys = {
+        'Right': next_frame, 'Left': prev_frame, 'Up': next_prop, 'Down': prev_prop,
+        'space': toggle_play, 'f': faster, 'g': slower, 'Return': confirm_jump,
+        'Escape': cancel_jump, 'b': toggle_smoothing,
+        't': toggle_voxel_filter, 'bracketright': lambda: _change_voxel_type(+1),
+        'bracketleft': lambda: _change_voxel_type(-1),
+        'k': toggle_slice, 'w': lambda: None,
+        'x': lambda: _slice_axis('yz', grid.nx), 'y': lambda: _slice_axis('xz', grid.ny),
+        'z': lambda: _slice_axis('xy', grid.nz),
+        'period': slice_forward, 'comma': slice_backward,
+        'equal': slice_thicker, 'minus': slice_thinner,
+        'a': toggle_density_opacity, 'm': toggle_mesh, 'p': toggle_surface_plane,
+        's': toggle_sphere_cap, 'c': toggle_crater_colors, 'v': toggle_velocity_vectors,
+        'less': lambda: _scale_velocity(0.5), 'greater': lambda: _scale_velocity(2.0),
+        'h': toggle_help, 'i': clear_voxel_selection,
+        'F1': lambda: _set_camera_view('+x'), 'F2': lambda: _set_camera_view('-x'),
+        'F3': lambda: _set_camera_view('+y'), 'F4': lambda: _set_camera_view('-y'),
+        'F5': lambda: _set_camera_view('+z'), 'F6': lambda: _set_camera_view('-z'),
     }
-    ups = {
-        '+x': (0, 0, 1), '-x': (0, 0, 1),
-        '+y': (0, 0, 1), '-y': (0, 0, 1),
-        '+z': (0, 1, 0), '-z': (0, 1, 0),
-    }
-    ox, oy, oz = offsets[axis]
-    pl.camera.focal_point = (cx, cy, cz)
-    pl.camera.position    = (cx + ox, cy + oy, cz + oz)
-    pl.camera.up          = ups[axis]
-    pl.render()
-    pl.update()
+    for _d in range(10):
+        keys[str(_d)] = _digit(_d)
+    for key, cb in keys.items():
+        pl.add_key_event(key, cb)
+
+    # use_picker=False avoids passing (point, picker) to the callback (would raise TypeError)
+    pl.enable_point_picking(callback=_on_pick_point, use_picker=False,
+                            show_message=False, left_clicking=True)
+    pl.show()
+    h5.close()
 
 
-# voxel selection / inspection
-def _on_pick_point(point):
-    if point is None:
-        return
-    ix = int(point[0] // VOXEL_SIZE)
-    iy = int(point[1] // VOXEL_SIZE)
-    iz = int(point[2] // VOXEL_SIZE)
-    if not (0 <= ix < grid.nx and 0 <= iy < grid.ny and 0 <= iz < grid.nz):
-        return
-    selected_voxel[0] = (ix, iy, iz)
-    voxel_info_actor.SetText(3, _voxel_info_text())
-    pl.render()
-    pl.update()
-
-def clear_voxel_selection():
-    selected_voxel[0] = None
-    voxel_info_actor.SetText(3, "")
-    pl.render()
-    pl.update()
-
-
-# -----------------------------------------------------------------------
-# key bindings
-pl.add_key_event('Right',        next_frame)
-pl.add_key_event('Left',         prev_frame)
-pl.add_key_event('Up',           next_prop)
-pl.add_key_event('Down',         prev_prop)
-pl.add_key_event('space',        toggle_play)
-pl.add_key_event('f',            faster)
-pl.add_key_event('g',            slower)
-pl.add_key_event('Return',       confirm_jump)
-pl.add_key_event('Escape',       cancel_jump)
-for _d in range(10):
-    pl.add_key_event(str(_d), _digit(_d))
-pl.add_key_event('t',            toggle_voxel_filter)
-pl.add_key_event('bracketright', inc_voxel_type)
-pl.add_key_event('bracketleft',  dec_voxel_type)
-pl.add_key_event('k',            toggle_slice)
-pl.add_key_event('w',            lambda: None)
-pl.add_key_event('x',            slice_axis_yz)
-pl.add_key_event('y',            slice_axis_xz)
-pl.add_key_event('z',            slice_axis_xy)
-pl.add_key_event('period',       slice_forward)
-pl.add_key_event('comma',        slice_backward)
-pl.add_key_event('equal',        slice_thicker)
-pl.add_key_event('minus',        slice_thinner)
-pl.add_key_event('a',            toggle_density_opacity)
-pl.add_key_event('m',            toggle_mesh)
-pl.add_key_event('p',            toggle_surface_plane)
-pl.add_key_event('s',            toggle_sphere_cap)
-pl.add_key_event('c',            toggle_crater_colors)
-pl.add_key_event('v',            toggle_velocity_vectors)
-pl.add_key_event('less',         scale_velocity_down)
-pl.add_key_event('greater',      scale_velocity_up)
-pl.add_key_event('h',            toggle_help)
-pl.add_key_event('i',            clear_voxel_selection)
-pl.add_key_event('F1',           lambda: _set_camera_view('+x'))
-pl.add_key_event('F2',           lambda: _set_camera_view('-x'))
-pl.add_key_event('F3',           lambda: _set_camera_view('+y'))
-pl.add_key_event('F4',           lambda: _set_camera_view('-y'))
-pl.add_key_event('F5',           lambda: _set_camera_view('+z'))
-pl.add_key_event('F6',           lambda: _set_camera_view('-z'))
-
-# use_picker=False avoids passing (point, picker) to callback (would raise TypeError)
-pl.enable_point_picking(callback=_on_pick_point, use_picker=False,
-                         show_message=False, left_clicking=True)
-
-pl.show()
+if __name__ == '__main__':
+    main()

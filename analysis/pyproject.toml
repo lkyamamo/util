@@ -13,6 +13,7 @@ dependencies = [
     "numpy>=2.4",
     "ovito>=3.15",
     "pandas>=3.0",
+    "polars>=2.1.0",
     "psutil>=7.2",
     "pyvista>=0.48",
     "scipy>=1.17",
