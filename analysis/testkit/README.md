@@ -10,7 +10,7 @@ apply to the tests that use it, not to it.
 | `lammps_io.py` | `write_dump`, `read_dump`, `write_data` |
 | `scripts.py` | `run_script` (subprocess with this interpreter, failing with its output) and `load_script` (import from a file in a non-package folder) |
 | `checks.py` | `Checker`, behind the `checker` fixture in `analysis/conftest.py`: record every check, fail once with all of them |
-| `data/` | Small committed real inputs (under 1 MB each), for regression and cross-checks: `shock_SiOH0_interface_slice.lammpstrj` (the 5942 atoms with 490 ≤ x < 530 Å of the silica–water structure `analysis/structure/SiOH.0.lammpstrj`, across its upper interface, sorted by x, with seeded random velocities, N(0, 5) Å/ps, and forces, N(0, 2) eV/Å, seed 20261130; no shock dump was available) and `shock_SiOH0_interface_slice_baseline.h5` (the pre-rework `voxel_analysis.py` at `c7f0db4` run on that slice with rod centre (21.405, 21.405) and radius 20 Å, the regression baseline) |
+| `data/` | Small committed real inputs (under 1 MB each), for regression and cross-checks: `shock_SiOH0_interface_slice.lammpstrj` (the 5942 atoms with 490 ≤ x < 530 Å of the silica–water structure `analysis/structure/SiOH.0.lammpstrj`, across its upper interface, sorted by x, with seeded random velocities, N(0, 5) Å/ps, and forces, N(0, 2) eV/Å, seed 20261130; no shock dump was available) and `shock_SiOH0_interface_slice_baseline.h5` (the pre-rework `voxel_analysis.py` at `2b055ed` run on that slice with rod centre (21.405, 21.405) and radius 20 Å, the regression baseline) |
 
 ## Verification
 
