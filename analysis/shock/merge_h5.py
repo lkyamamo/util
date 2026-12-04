@@ -6,6 +6,8 @@ import sys
 import numpy as np
 import h5py
 
+JET_TIP_DENSITY_THRESHOLD = 0.3   # g/cm³ of water atoms: water vs the bubble's void
+
 
 def fit_sphere_constrained(points, cy, cz):
     """Least-squares sphere fit with fixed y/z center. Returns (cx, R).
@@ -124,60 +126,72 @@ def crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
     print(f"Crater analysis complete for {T} frames.")
 
 
-def finalize_jet_tip(stack_tip, stack_mode, si_max_x, voxel_size):
-    """The jet tip per frame from every rod stack's per-frame tip and mode.
+def _run_end(flags):
+    """Index of the last element of the first run of True, or None."""
+    if not flags.any():
+        return None
+    k = int(np.argmax(flags))
+    while k + 1 < flags.size and flags[k + 1]:
+        k += 1
+    return k
 
-    stack_tip, stack_mode: (T, S) from voxel_analysis.stack_tips (mode 0 none, 1 bubble wall,
-    2 compressed water). si_max_x: (T,). Returns (tip (T,), mode (T,), collided (T,),
-    bubble_stacks (S,)).
 
-    - Only stacks with a gap (mode 1) in the first frame are used (bubble stacks).
-    - Freeze: the frame where a stack first goes from mode 1 to mode 2 reports that stack's
-      previous tip, mode 3 (the water may not look compressed yet at the moment of collapse).
-    - The frame tip is the smallest bubble-stack tip, with that stack's mode.
-    - Stop: once the tip's voxel holds or touches the highest Si (tip <= si_max_x + 1.5
-      voxels), the tip is NaN and collided is set for that frame and every later one.
+def rod_tip(rho, rod_si_max_x, xlo, dx, compressed_threshold, gap_threshold=JET_TIP_DENSITY_THRESHOLD):
+    """One frame's jet tip x and mode, from the rod's water density per x bin.
+
+    The rod is scanned in -x from the top of the box down to (not into) its highest Si's bin;
+    empty bins behind the piston are skipped. Mode 1: the first dense run ends in a gap (the
+    bubble) and the tip is its last bin. Mode 2: no gap; the tip is the end of the first run of
+    water above compressed_threshold (NaN if there is none). Mode 0: no water.
     """
-    tips = np.array(stack_tip, dtype=np.float64)
-    modes = np.array(stack_mode, dtype=np.int8)
-    T, S = tips.shape
-    bubble = modes[0] == 1 if T else np.zeros(S, dtype=bool)
-    if T and not bubble.any():
-        print("WARNING: no rod stack shows the bubble (a gap) in the first frame; "
-              "jet tip is NaN throughout", file=sys.stderr)
-    frozen = np.zeros(S, dtype=bool)
-    for t in range(1, T):
-        switch = bubble & ~frozen & (modes[t - 1] == 1) & (modes[t] == 2)
-        tips[t, switch] = tips[t - 1, switch]
-        modes[t, switch] = 3
-        frozen |= switch
+    ix_si = int(np.floor((rod_si_max_x - xlo) / dx)) if np.isfinite(rod_si_max_x) else -1
+    scan = np.arange(len(rho) - 1, ix_si, -1)
+    end = _run_end(rho[scan] > gap_threshold)
+    if end is None:
+        return np.nan, 0
+    mode = 1
+    if end + 1 == scan.size:
+        mode, end = 2, _run_end(rho[scan] > compressed_threshold)
+    return (np.nan if end is None else xlo + (scan[end] + 0.5) * dx), mode
 
-    tip = np.full(T, np.nan)
-    mode = np.zeros(T, dtype=np.int8)
+
+def finalize_jet_tip(rho, rod_si_max_x, si_max_x, xlo, dx, compressed_threshold):
+    """The jet tip of every frame: rho (T, nx), rod_si_max_x and si_max_x (T,).
+    Returns (tip, mode, collided), each (T,).
+
+    - Freeze: the frame that first goes from mode 1 to mode 2 reports the previous frame's tip,
+      mode 3 (the water may not look compressed yet at the moment of collapse).
+    - Stop: once the tip's bin holds or touches the highest Si (tip <= si_max_x + 1.5 bins), the
+      tip is NaN and collided is set for that frame and every later one.
+    """
+    T = len(rho)
+    tip, mode = np.full(T, np.nan), np.zeros(T, dtype=np.int8)
     for t in range(T):
-        cand = np.where(bubble & np.isfinite(tips[t]), tips[t], np.inf)
-        if np.isfinite(cand).any():
-            k = int(np.argmin(cand))
-            tip[t], mode[t] = tips[t, k], modes[t, k]
-        elif (bubble & (modes[t] == 2)).any() and frozen.any():
-            print(f"WARNING: frame {t}: bubble collapsed but no water above the compressed "
+        tip[t], mode[t] = rod_tip(rho[t], rod_si_max_x[t], xlo, dx, compressed_threshold)
+    switch = np.nonzero((mode[:-1] == 1) & (mode[1:] == 2))[0]
+    if switch.size:
+        t = int(switch[0]) + 1
+        tip[t], mode[t] = tip[t - 1], 3
+        for k in np.nonzero((mode == 2) & np.isnan(tip))[0]:
+            print(f"WARNING: frame {k}: bubble collapsed but no water above the compressed "
                   "threshold; jet tip is NaN", file=sys.stderr)
 
     collided = np.zeros(T, dtype=np.uint8)
-    hit = np.nonzero(np.isfinite(tip) & (tip <= np.asarray(si_max_x) + 1.5 * voxel_size))[0]
+    hit = np.nonzero(np.isfinite(tip) & (tip <= np.asarray(si_max_x) + 1.5 * dx))[0]
     if hit.size:
         t0 = int(hit[0])
         collided[t0:] = 1
         tip[t0:] = np.nan
         mode[t0:] = 0
-    return tip, mode, collided, bubble
+    return tip, mode, collided
 
 
 # attributes that must agree between frames for the merge to make sense
 GRID_ATTRS = ('nx', 'ny', 'nz', 'xlo', 'xhi', 'ylo', 'yhi', 'zlo', 'zhi', 'voxel_size')
 
 
-def merge(output_dir, final_h5, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz):
+def merge(output_dir, final_h5, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz,
+          compressed_threshold):
     files = sorted(glob.glob(f"{output_dir}/output_*.h5"),
                    key=lambda f: int(re.search(r'output_(\d+)\.h5$', f).group(1)))
     if not files:
@@ -211,13 +225,14 @@ def merge(output_dir, final_h5, initial_cutoff, secondary_cutoff, sphere_cy, sph
             if (i + 1) % 50 == 0 or (i + 1) == T:
                 print(f"  {i + 1}/{T}")
 
-        tip, mode, collided, bubble = finalize_jet_tip(
-            out['jet_stack_tip_x'][()], out['jet_stack_mode'][()], out['si_max_x'][()],
-            float(out.attrs['voxel_size']))
+        tip, mode, collided = finalize_jet_tip(
+            out['rod_water_density'][()], out['rod_si_max_x'][()], out['si_max_x'][()],
+            float(out.attrs['xlo']), float(out.attrs['hydronium_voxel_x']), compressed_threshold)
         out.create_dataset('jet_tip_x', data=tip)
         out.create_dataset('jet_tip_mode', data=mode)
         out.create_dataset('jet_collided', data=collided)
-        out.create_dataset('jet_bubble_stacks', data=bubble)
+        out.attrs['jet_tip_density_threshold'] = JET_TIP_DENSITY_THRESHOLD
+        out.attrs['jet_compressed_density_threshold'] = compressed_threshold
 
         crater_analysis(out, initial_cutoff, secondary_cutoff, sphere_cy, sphere_cz)
 
@@ -236,8 +251,10 @@ if __name__ == "__main__":
                    help="Fixed y-center for constrained sphere fit (Å)")
     p.add_argument("--sphere-z-center",  type=float, required=True,
                    help="Fixed z-center for constrained sphere fit (Å)")
+    p.add_argument("--compressed-density-threshold", type=float, required=True,
+                   help="water density (g/cm³) above which water counts as the compressed jet")
     args = p.parse_args()
 
     merge(args.output_dir, args.final_h5,
           args.initial_cutoff, args.secondary_cutoff,
-          args.sphere_y_center, args.sphere_z_center)
+          args.sphere_y_center, args.sphere_z_center, args.compressed_density_threshold)

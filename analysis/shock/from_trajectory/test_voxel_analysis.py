@@ -1,4 +1,4 @@
-"""Verification of voxel_analysis.py (see analysis/shock/README.md, ## Verification).
+"""Verification of voxel_analysis.py, ../voxel_sums.py and ../voxel_frame.py (see README.md next to it, ## Verification).
 
 Known answers on hand-built frames, invariants (atom order, workers and chunks,
 translation, Galilean boost, mass and virial sums), an independent per-voxel loop on a
@@ -21,11 +21,13 @@ from testkit import load_script, run_script, write_dump
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "voxel_analysis.py"
-DATA = HERE.parent / "testkit" / "data"
+DATA = HERE.parents[1] / "testkit" / "data"
 SLICE = DATA / "shock_SiOH0_interface_slice.lammpstrj"
 BASELINE = DATA / "shock_SiOH0_interface_slice_baseline.h5"
 
 va = load_script(SCRIPT, "voxel_analysis_under_test")
+vf = load_script(HERE.parent / "voxel_frame.py", "voxel_frame_under_test")
+vs = load_script(HERE.parent / "voxel_sums.py", "voxel_sums_under_test")
 
 # unit constants, written out independently of the script
 AMU_A3_TO_G_CM3 = 1.6605
@@ -34,8 +36,8 @@ EV_A3_TO_GPA = 160.2176
 K_B = 8.617333e-5
 MASS = {1: 28.085, 2: 15.999, 3: 1.008}
 
-COLS = ("id", "type", "x", "y", "z", "vx", "vy", "vz", "c_s[1]", "c_s[2]", "c_s[3]")
-COLS_NO_STRESS = COLS[:8]
+COLS = ("id", "type", "x", "y", "z", "vx", "vy", "vz", "fx", "fy", "fz")
+COLS_NO_FORCES = COLS[:8]
 GRID_PROPS = ("density", "number_density", "temperature", "avg_speed", "avg_O_speed",
               "flow_pressure", "pressure", "virial_pressure")
 
@@ -48,8 +50,7 @@ def write_frame(path, atoms, box, columns=COLS, timestep=0):
 
 def analyse(dump, out, workers=1, chunk_bytes=None, **kw):
     """Run the script as a subprocess (the real CLI, and the only way to use workers > 1)."""
-    args = dict(y_center=30.0, z_center=30.0, bubble_x_center=20.0, bubble_radius=10.0,
-                compressed_density_threshold=1.2)
+    args = dict(y_center=30.0, z_center=30.0)
     args.update(kw)
     cli = [dump, out, "--workers", workers]
     for k, v in args.items():
@@ -86,31 +87,33 @@ def assert_same(a, b, rtol=1e-6, skip=()):
 # ----------------------------------------------------------------------------- known answer
 # Box 50 x 60 x 60 Å (5 x 6 x 6 voxels). Five populated voxels.
 BOX = ((0.0, 0.0, 0.0), (50.0, 60.0, 60.0))
-#            id type   x     y     z     vx    vy   vz   s1        s2        s3
+#            id type   x     y     z     vx    vy   vz   fx    fy   fz
 FRAME = [
-    (1, 1,  5.0,  5.0,  5.0,   0.0, 0.0, 0.0, -3.0e5, -3.0e5, -3.0e5),   # Si       (0,0,0)
-    (2, 2, 15.0, 25.0, 25.0,   0.0, 0.0, 0.0,  0.0,    0.0,    0.0),     # O  H3O+  (1,2,2)
-    (3, 3, 15.0, 25.8, 25.0,   0.0, 0.0, 0.0,  0.0,    0.0,    0.0),
-    (4, 3, 15.0, 25.0, 25.8,   0.0, 0.0, 0.0,  0.0,    0.0,    0.0),
-    (5, 3, 15.8, 25.0, 25.0,   0.0, 0.0, 0.0,  0.0,    0.0,    0.0),
-    (6, 2, 24.0, 25.0, 25.0,  10.0, 0.0, 0.0, -1.0e6, -2.0e6, -3.0e6),   # O        (2,2,2)
-    (7, 2, 26.0, 25.0, 25.0, -10.0, 0.0, 0.0,  1.0e6,  0.0,    0.0),     # O
-    (8, 2, 35.0, 35.0, 35.0,  35.0, 0.0, 0.0,  0.0,    0.0,    0.0),     # O        (3,3,3)
-    (9, 2, 45.0, 35.0, 35.0,  40.0, 0.0, 0.0,  0.0,    0.0,    0.0),     # O+H moving together (4,3,3)
-    (10, 3, 45.9, 35.0, 35.0, 40.0, 0.0, 0.0,  0.0,    0.0,    0.0),
+    (1, 1,  5.0,  5.0,  5.0,   0.0, 0.0, 0.0,  1.0,  0.0, 0.0),    # Si       (0,0,0)
+    (2, 2, 15.0, 25.0, 25.0,   0.0, 0.0, 0.0, -0.4,  0.3, 0.2),    # O  H3O+  (1,2,2)
+    (3, 3, 15.0, 25.8, 25.0,   0.0, 0.0, 0.0,  0.1,  0.9, 0.0),
+    (4, 3, 15.0, 25.0, 25.8,   0.0, 0.0, 0.0,  0.0, -0.2, 0.7),
+    (5, 3, 15.8, 25.0, 25.0,   0.0, 0.0, 0.0,  0.5,  0.0, 0.1),
+    (6, 2, 24.0, 25.0, 25.0,  10.0, 0.0, 0.0, -0.5,  0.2, 0.0),    # O        (2,2,2)
+    (7, 2, 26.0, 25.0, 25.0, -10.0, 0.0, 0.0,  0.7,  0.0, 0.1),    # O
+    (8, 2, 35.0, 35.0, 35.0,  35.0, 0.0, 0.0,  2.0,  0.0, 0.0),    # O        (3,3,3)
+    (9, 2, 45.0, 35.0, 35.0,  40.0, 0.0, 0.0,  0.0,  0.0, 0.0),    # O+H moving together (4,3,3)
+    (10, 3, 45.9, 35.0, 35.0, 40.0, 0.0, 0.0,  0.0,  0.0, 0.0),
 ]
 
 
 def expected_voxel(atoms, V=1000.0):
-    """Hand sums for one voxel: (type, v (3), stress trace) per atom."""
-    m = [MASS[a[0]] for a in atoms]
+    """Hand sums for one voxel's atoms: (id, type, r (3), v (3), f (3))."""
+    m = [MASS[a[1]] for a in atoms]
     M = sum(m)
     n = len(atoms)
-    vcom = [sum(mi * a[1][d] for mi, a in zip(m, atoms)) / M for d in range(3)]
-    th = sum(mi * sum((a[1][d] - vcom[d]) ** 2 for d in range(3)) for mi, a in zip(m, atoms))
-    speeds = [sum(c * c for c in a[1]) ** 0.5 for a in atoms]
-    o_speeds = [s for s, a in zip(speeds, atoms) if a[0] == 2]
-    virial = -sum(a[2] for a in atoms) / (3 * V) * 1e-4
+    vcom = [sum(mi * a[5 + d] for mi, a in zip(m, atoms)) / M for d in range(3)]
+    rcom = [sum(mi * a[2 + d] for mi, a in zip(m, atoms)) / M for d in range(3)]
+    th = sum(mi * sum((a[5 + d] - vcom[d]) ** 2 for d in range(3)) for mi, a in zip(m, atoms))
+    speeds = [sum(c * c for c in a[5:8]) ** 0.5 for a in atoms]
+    o_speeds = [s for s, a in zip(speeds, atoms) if a[1] == 2]
+    rf = sum((a[2 + d] - rcom[d]) * a[8 + d] for a in atoms for d in range(3))
+    virial = rf / (3 * V) * EV_A3_TO_GPA
     return {
         "density": M / V * AMU_A3_TO_G_CM3,
         "number_density": n / V,
@@ -120,15 +123,14 @@ def expected_voxel(atoms, V=1000.0):
         "flow_pressure": M * sum(c * c for c in vcom) * AMU_ANGS2_PS2_TO_EV / (3 * V) * EV_A3_TO_GPA,
         "virial_pressure": virial,
         "pressure": virial + th * AMU_ANGS2_PS2_TO_EV / (3 * V) * EV_A3_TO_GPA,
-        "voxel_type": 2 if any(a[0] == 1 for a in atoms) else 1,
+        "voxel_type": 2 if any(a[1] == 1 for a in atoms) else 1,
     }
 
 
 def frame_expectations(frame):
     by_voxel = {}
     for a in frame:
-        key = (int(a[2] // 10), int(a[3] // 10), int(a[4] // 10))
-        by_voxel.setdefault(key, []).append((a[1], a[5:8], sum(a[8:11])))
+        by_voxel.setdefault((int(a[2] // 10), int(a[3] // 10), int(a[4] // 10)), []).append(a)
     return {k: expected_voxel(v) for k, v in by_voxel.items()}
 
 
@@ -163,14 +165,17 @@ def test_raw_voxel_properties(known, checker):
     checker.chk("si_surface_mask", int(f["si_surface_mask"][()].sum()), 1)
     checker.chk("hydronium in bin 1", f["hydronium_count"][()].tolist(), [0, 1, 0, 0, 0])
     checker.chk("timestep attr", int(f.attrs["timestep"]), 0)
+    # two O 1 Å either side of their centre of mass, forces -0.5 and +0.7 eV/Å along x
+    checker.chk("(2,2,2) virial by hand", float(f["virial_pressure"][2, 2, 2]),
+                (0.5 + 0.7) / 3000 * EV_A3_TO_GPA, tol=1e-6)
     checker.chk("has_pressure", bool(f.attrs["has_pressure"]), True)
 
 
-def test_without_stress_columns_pressure_is_left_out(tmp_path, known):
+def test_without_forces_pressure_is_left_out(tmp_path, known):
     f_full, _ = known
-    write_frame(tmp_path / "dump", [a[:8] for a in FRAME], BOX, COLS_NO_STRESS)
+    write_frame(tmp_path / "dump", [a[:8] for a in FRAME], BOX, COLS_NO_FORCES)
     f, proc = analyse(tmp_path / "dump", tmp_path / "out.h5")
-    assert "WARNING" in proc.stderr and "stress" in proc.stderr
+    assert "WARNING" in proc.stderr and "force" in proc.stderr
     assert "pressure" not in f and "virial_pressure" not in f
     full = datasets(f_full)
     del full["pressure"], full["virial_pressure"]
@@ -190,7 +195,7 @@ def test_single_hydronium():
     atoms = _water((15.0, 30.0, 30.0), [(1.0, 0, 0), (-0.33, 0.94, 0), (-0.33, -0.47, 0.82)])
     o = np.array(atoms[:1])
     h = np.array(atoms[1:])
-    assert va.detect_hydronium(o, h, ROD, 0.0, 5).tolist() == [0, 1, 0, 0, 0]
+    assert vf.detect_hydronium(o, h, ROD, 0.0, 5).tolist() == [0, 1, 0, 0, 0]
 
 
 def test_shared_hydrogen_goes_to_the_nearer_oxygen_only():
@@ -204,11 +209,11 @@ def test_shared_hydrogen_goes_to_the_nearer_oxygen_only():
         (24.67, 30.94, 30.0), (24.67, 29.53, 30.82),   # O1's own (1.0 Å)
         (27.67, 30.94, 30.0), (27.67, 29.53, 30.82),   # O2's own (1.0 Å)
     ])
-    counts = va.detect_hydronium(o, h, ROD, 0.0, 5)
+    counts = vf.detect_hydronium(o, h, ROD, 0.0, 5)
     assert counts.tolist() == [0, 0, 1, 0, 0]
     # the old rule, for the record: both O have 3 H within the cutoff
     d = np.linalg.norm(o[:, None, :] - h[None, :, :], axis=2)
-    assert ((d <= va.OH_CUTOFF).sum(axis=1) >= 3).sum() == 2
+    assert ((d <= vs.OH_CUTOFF).sum(axis=1) >= 3).sum() == 2
 
 
 def test_hydronium_with_an_h_in_the_padding_is_found(tmp_path):
@@ -222,111 +227,33 @@ def test_hydronium_with_an_h_in_the_padding_is_found(tmp_path):
     assert f["hydronium_count"][()].tolist() == [0, 1, 0, 0, 0]
 
 
-# ----------------------------------------------------------------------------- jet tip
-# Hand-built water-density grids; xlo = -37 so every x is checked in absolute coordinates.
-# 12 x 5 x 5 voxels: x in [-37, 83), y and z in [0, 50). Axis (25, 25), R = 12: the rod is
-# the centre stack and its four side neighbours (corners are 14.1 Å out).
-LO = (-37.0, 0.0, 0.0)
-SHAPE = (12, 5, 5)
-VS = 10.0
-BUBBLE_X, R = 33.0, 12.0          # scan starts at 33 + 12 + 20 = 65 Å -> ix 10
-SI_X = -22.0                      # Si surface in ix 1; scans stop above it (ix 2)
+# ----------------------------------------------------------------------------- rod water density
 
-
-def _x(ix):
-    return LO[0] + (ix + 0.5) * VS
-
-
-def _stacks():
-    return va.rod_stacks(LO, SHAPE, VS, 25.0, 25.0, R)
-
-
-def _tips(rho, thr=1.2):
-    si = np.full(SHAPE[1:], SI_X)
-    return va.stack_tips(rho, si, _stacks(), LO, VS, BUBBLE_X, R, thr)
-
-
-def _bubble_grid():
-    rho = np.zeros(SHAPE)
-    rho[2:4] = 1.0          # water layer between the bubble and the silica
-    rho[9:] = 1.0           # bulk water above the bubble; ix 4..8 empty (the bubble)
-    return rho
-
-
-def test_rod_is_the_circle_not_the_square():
-    iy, iz = _stacks()
-    assert sorted(zip(iy.tolist(), iz.tolist())) == [(1, 2), (2, 1), (2, 2), (2, 3), (3, 2)]
-
-
-def test_bubble_at_rest_reports_its_top_wall_not_the_water_layer():
-    tips, modes = _tips(_bubble_grid())
-    assert modes.tolist() == [1] * 5
-    assert np.allclose(tips, _x(9))          # 58 Å, not the layer at ix 2..3
-
-
-def test_advanced_wall_in_the_middle_stack_is_the_lowest_tip():
-    rho = _bubble_grid()
-    rho[6:9, 2, 2] = 1.0                     # the jet: middle stack's wall now at ix 6
-    tips, modes = _tips(rho)
-    k = list(zip(*_stacks())).index((2, 2))
-    assert modes[k] == 1 and tips[k] == pytest.approx(_x(6))     # 28 Å
-    assert np.nanmin(tips) == pytest.approx(28.0)
-
-
-def test_corner_stack_outside_the_circle_is_ignored():
-    rho = _bubble_grid()
-    rho[:, 1, 1] = 1.0                       # dense all the way down, in a corner stack
-    rho[2:4, 1, 1] = 1.5
-    tips, modes = _tips(rho)
-    assert np.allclose(tips, _x(9)) and modes.tolist() == [1] * 5
-
-
-def test_after_collapse_the_tip_is_the_end_of_the_compressed_water():
-    rho = _bubble_grid()
-    rho[4:9] = 1.0                           # no gap anywhere: bubble collapsed
-    rho[6:, 2, 2] = 1.4                      # compressed jet water down to ix 6
-    tips, modes = _tips(rho, thr=1.2)
-    k = list(zip(*_stacks())).index((2, 2))
-    assert modes.tolist() == [2] * 5
-    assert tips[k] == pytest.approx(28.0)
-    assert np.isnan(np.delete(tips, k)).all()    # gapless but not compressed: no tip
-
-
-def test_water_density_excludes_silica_atoms(tmp_path):
-    """Voxel (1, 2, 2) holds one Si, two O bonded to it (1.6 Å) and two water molecules;
-    only the water's mass counts, and an empty rod voxel is 0, not NaN."""
+def test_rod_water_density_counts_only_water_in_the_rod(tmp_path):
+    """Rod y, z in [0, 50] (2500 Å²), 10 Å bins of x. Bin 1 holds one Si, two O bonded to it
+    (1.6 Å) and two water molecules; a third molecule lies outside the rod. Only the two
+    molecules' mass counts. The rod's highest Si is at 15 Å, the one outside it is ignored."""
     si = (15.0, 25.0, 25.0)
-    atoms = [(1, si), (2, (16.6, 25.0, 25.0)), (2, (13.4, 25.0, 25.0))]
-    for o in ((15.0, 22.0, 22.0), (15.0, 28.0, 28.0)):
+    atoms = [(1, si), (2, (16.6, 25.0, 25.0)), (2, (13.4, 25.0, 25.0)), (1, (45.0, 55.0, 25.0))]
+    for o in ((15.0, 22.0, 22.0), (15.0, 28.0, 28.0), (15.0, 55.0, 25.0)):
         atoms += [(2, o), (3, (o[0] + 1.0, o[1], o[2])), (3, (o[0], o[1] + 1.0, o[2]))]
     frame = [(i + 1, t) + p + (0.0,) * 6 for i, (t, p) in enumerate(atoms)]
     write_frame(tmp_path / "dump", frame, BOX)
-    f, _ = analyse(tmp_path / "dump", tmp_path / "out.h5", y_center=25.0, z_center=25.0,
-                   bubble_radius=6.0)
+    f, _ = analyse(tmp_path / "dump", tmp_path / "out.h5", y_center=25.0, z_center=25.0)
     water = 2 * (MASS[2] + 2 * MASS[3])
-    assert f["water_density"][1, 2, 2] == pytest.approx(water / 1000 * AMU_A3_TO_G_CM3, rel=1e-5)
-    assert f["density"][1, 2, 2] > f["water_density"][1, 2, 2]
-    assert f["water_density"][3, 2, 2] == 0.0                       # empty rod voxel
-    assert np.isnan(f["water_density"][1, 0, 0])                     # outside the rod
+    expect = [0, water / 25000 * AMU_A3_TO_G_CM3, 0, 0, 0]
+    assert f["rod_water_density"][()] == pytest.approx(expect, rel=1e-9)
+    assert float(f["rod_si_max_x"][()]) == 15.0 and float(f["si_max_x"][()]) == 45.0
 
 
-def test_jet_tip_end_to_end_with_a_bubble(tmp_path):
-    """A water slab with a bubble-shaped empty region above a silica layer, through the
-    real reader: the stack tips are the bubble's top wall, in absolute x."""
-    rng = np.random.default_rng(1)
-    lo, hi = (-37.0, 0.0, 0.0), (83.0, 50.0, 50.0)
-    pts = rng.uniform(lo, hi, size=(30000, 3))
-    x = pts[:, 0]
-    keep = ~((x >= 3.0) & (x < 53.0))                 # the bubble region: ix 4..8 empty
-    pts = pts[keep]
-    types = np.where(pts[:, 0] < -17.0, 1, np.where(rng.random(len(pts)) < 0.33, 2, 3))
-    frame = [(i + 1, int(t)) + tuple(p) + (0.0,) * 6 for i, (t, p) in enumerate(zip(types, pts))]
-    write_frame(tmp_path / "dump", frame, (lo, hi))
-    f, _ = analyse(tmp_path / "dump", tmp_path / "out.h5", y_center=25.0, z_center=25.0,
-                   bubble_x_center=BUBBLE_X, bubble_radius=R, compressed_density_threshold=5.0)
-    assert f["jet_stack_mode"][()].tolist() == [1] * 5
-    assert np.allclose(f["jet_stack_tip_x"][()], 58.0)
-    assert float(f["jet_tip_raw_x"][()]) == pytest.approx(58.0)
+def test_rod_water_density_uses_the_volume_inside_the_box():
+    """A rod wider than the box (y, z in [0, 40]) and a last x bin only 5 Å deep."""
+    o = np.array([[12.0, 20.0, 20.0]])
+    none = np.empty((0, 3))
+    rho, si = vf.rod_water_density(o, none, none, ((-5.0, 45.0), (-5.0, 45.0)),
+                                   (0.0, 0.0, 0.0), (15.0, 40.0, 40.0), 2)
+    assert rho == pytest.approx([0, MASS[2] / (5 * 40 * 40) * AMU_A3_TO_G_CM3], rel=1e-12)
+    assert np.isnan(si)
 
 
 # ----------------------------------------------------------------------------- frame index
@@ -361,7 +288,7 @@ def test_frame_index_and_frame_selection(tmp_path):
 
 # ----------------------------------------------------------------------------- invariants
 
-SLICE_ARGS = dict(y_center=21.405, z_center=21.405, bubble_x_center=515.0, bubble_radius=20.0)
+SLICE_ARGS = dict(y_center=21.405, z_center=21.405)
 
 
 @pytest.fixture(scope="module")
@@ -405,11 +332,10 @@ def test_translation_shifts_positions_only(tmp_path, slice_out):
         moved.append(" ".join(p[:2] + [f"{v:.5f}" for v in xyz] + p[5:]) + "\n")
     (tmp_path / "moved").write_text("".join(head + moved))
     args = dict(SLICE_ARGS, y_center=SLICE_ARGS["y_center"] + shift[1],
-                z_center=SLICE_ARGS["z_center"] + shift[2],
-                bubble_x_center=SLICE_ARGS["bubble_x_center"] + shift[0])
+                z_center=SLICE_ARGS["z_center"] + shift[2])
     f, _ = analyse(tmp_path / "moved", tmp_path / "out.h5", **args)
     a, b = datasets(f), datasets(slice_out)
-    for k in ("si_surface", "si_max_x", "jet_stack_tip_x", "jet_tip_raw_x"):
+    for k in ("si_surface", "si_max_x", "rod_si_max_x"):
         assert np.allclose(a.pop(k), b.pop(k) + shift[0], atol=2e-4, equal_nan=True), k
     assert_same(a, b)
 
@@ -436,16 +362,15 @@ def _random_system(n=2000, seed=7):
     pos = np.round(rng.uniform(lo, hi, (n, 3)), 4)
     types = rng.integers(1, 4, n)
     vel = np.round(rng.normal(0.0, 8.0, (n, 3)), 4)
-    stress = np.round(rng.normal(0.0, 1.0e5, (n, 3)), 2)
-    atoms = [(i + 1, int(types[i]), *pos[i], *vel[i], *stress[i]) for i in range(n)]
+    force = np.round(rng.normal(0.0, 2.0, (n, 3)), 4)
+    atoms = [(i + 1, int(types[i]), *pos[i], *vel[i], *force[i]) for i in range(n)]
     return atoms, (tuple(lo), tuple(hi))
 
 
 def test_reader_matches_a_direct_per_voxel_loop(tmp_path, checker):
     atoms, box = _random_system()
     write_frame(tmp_path / "dump", atoms, box)
-    f, _ = analyse(tmp_path / "dump", tmp_path / "out.h5", workers=2, chunk_bytes=5000,
-                   y_center=30.0, z_center=30.0, bubble_x_center=0.0, bubble_radius=10.0)
+    f, _ = analyse(tmp_path / "dump", tmp_path / "out.h5", workers=2, chunk_bytes=5000)
     lo, hi = np.array(box[0]), np.array(box[1])
     shape = tuple(int(np.ceil((h - l) / 10.0)) for l, h in zip(lo, hi))
     groups = {}
@@ -457,12 +382,14 @@ def test_reader_matches_a_direct_per_voxel_loop(tmp_path, checker):
         V = np.prod([min(10.0, (hi[d] - lo[d]) - idx[d] * 10.0) for d in range(3)])
         m = np.array([MASS[a[1]] for a in group])
         v = np.array([a[5:8] for a in group])
-        s = np.array([a[8:11] for a in group])
+        pos = np.array([a[2:5] for a in group])
+        force = np.array([a[8:11] for a in group])
         vcom = np.average(v, axis=0, weights=m)
         th = float(np.sum(m * np.sum((v - vcom) ** 2, axis=1)))
         speeds = np.linalg.norm(v, axis=1)
         is_o = np.array([a[1] == 2 for a in group])
-        virial = -s.sum() / (3 * V) * 1e-4
+        rel = pos - np.average(pos, axis=0, weights=m)
+        virial = float((rel * force).sum()) / (3 * V) * EV_A3_TO_GPA
         expect = {
             "density": m.sum() / V * AMU_A3_TO_G_CM3,
             "number_density": len(group) / V,
@@ -480,14 +407,25 @@ def test_reader_matches_a_direct_per_voxel_loop(tmp_path, checker):
                         tol=max(1e-6, 1e-5 * abs(vcom[d])))
         checked += 1
     assert checked > 100
-    # sums: mass and virial are conserved by the binning
+    # the binning conserves mass
     V_all = np.array([[[np.prod([min(10.0, (hi[d] - lo[d]) - i * 10.0) for d, i in enumerate((a, b, c))])
                         for c in range(shape[2])] for b in range(shape[1])] for a in range(shape[0])])
     total_mass = sum(MASS[a[1]] for a in atoms)
     dens = np.nan_to_num(f["density"][()].astype(float))
     assert (dens * V_all).sum() / AMU_A3_TO_G_CM3 == pytest.approx(total_mass, rel=1e-5)
-    vir = np.nan_to_num(f["virial_pressure"][()].astype(float))
-    assert (vir * V_all).sum() == pytest.approx(-sum(sum(a[8:11]) for a in atoms) / 3 * 1e-4, rel=1e-4)
+
+
+def test_one_voxel_virial_is_the_direct_sum(tmp_path):
+    """Every atom in one voxel 1000 Å from the origin: virial x 3V = sum (r - r_COM)·f."""
+    rng = np.random.default_rng(5)
+    pos = np.round(rng.uniform(1000.0, 1010.0, (300, 3)), 4)
+    types, f = rng.integers(1, 4, 300), np.round(rng.normal(0, 2, (300, 3)), 4)
+    atoms = [(i + 1, int(types[i]), *pos[i], 0.0, 0.0, 0.0, *f[i]) for i in range(300)]
+    write_frame(tmp_path / "dump", atoms, ((1000.0,) * 3, (1010.0,) * 3))
+    out, _ = analyse(tmp_path / "dump", tmp_path / "out.h5", y_center=1005, z_center=1005)
+    rel = pos - np.average(pos, axis=0, weights=[MASS[t] for t in types])
+    direct = float((rel * f).sum()) / 3000 * EV_A3_TO_GPA
+    assert float(out["virial_pressure"][0, 0, 0]) == pytest.approx(direct, rel=1e-5)
 
 
 def test_header_mismatch_and_bad_types_are_refused(tmp_path):
@@ -516,9 +454,10 @@ def _old_smooth(arr):
 
 def test_regression_against_the_pre_rework_code(slice_out):
     """The new raw output, smoothed as the old code did, equals the old code's output on the
-    same slice. Left out as intended changes: pressure (new definition), jet tip, hydronium."""
+    same slice. Left out as intended changes: pressure (thermal kinetic part), jet tip, hydronium."""
     with h5py.File(BASELINE, "r") as b:
-        for k in ("density", "number_density", "temperature", "avg_speed", "avg_O_speed"):
+        for k in ("density", "number_density", "temperature", "avg_speed", "avg_O_speed",
+                  "virial_pressure"):
             new = _old_smooth(slice_out[k][()])
             assert np.allclose(new, b[k][()], rtol=1e-5, atol=1e-7, equal_nan=True), k
         v = slice_out["v_COM"][()].copy()
@@ -547,7 +486,7 @@ def test_throughput_and_memory(tmp_path):
         "id": np.arange(1, n + 1), "type": rng.integers(1, 4, n),
         **{c: rng.uniform(0, side, n).round(4) for c in ("x", "y", "z")},
         **{c: rng.normal(0, 8, n).round(4) for c in ("vx", "vy", "vz")},
-        **{f"s{k}": rng.normal(0, 1e5, n).round(2) for k in (1, 2, 3)},
+        **{c: rng.normal(0, 2, n).round(4) for c in ("fx", "fy", "fz")},
     })
     dump = tmp_path / "big"
     with open(dump, "w") as fh:
@@ -558,15 +497,13 @@ def test_throughput_and_memory(tmp_path):
     with open(dump, "ab") as fh:
         df.write_csv(fh, separator=" ", include_header=False)
     n_vox = int(np.ceil(side / 10.0)) ** 3
-    acc_bytes = len(va.SUMS) * 8 * n_vox
+    acc_bytes = len(vs.SUMS + vs.FORCE_SUMS) * 8 * n_vox
     report = []
     for workers in (1, 8):
         out = tmp_path / f"o{workers}.h5"
         t0 = time.time()
         proc = subprocess.Popen([sys.executable, str(SCRIPT), str(dump), str(out), "--workers",
-                                 str(workers), "--y-center", "0", "--z-center", "0",
-                                 "--bubble-x-center", "0", "--bubble-radius", "10",
-                                 "--compressed-density-threshold", "1.2"])
+                                 str(workers), "--y-center", "0", "--z-center", "0"])
         import psutil
         peak = 0
         p = psutil.Process(proc.pid)

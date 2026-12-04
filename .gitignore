@@ -40,3 +40,10 @@ analysis/shock/etc/test_output/
 # *.lammpstrj, *.log included). The gate's 1 MB limit still applies to each file.
 !starting-structures/**
 !analysis/testkit/data/**
+
+# Shock voxel pipeline: per-run conf and the trajectory frame index
+analysis/shock/from_trajectory/submit_voxel_pipeline.conf
+*.frames
+
+# Scratch output from test runs pulled from the cluster (e.g. the stress/atom check)
+test_outputs/

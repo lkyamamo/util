@@ -1,5 +1,10 @@
-input: full h5 file that contains all timesteps of voxel data
+Design notes for shock_vis_pyvista.py.
 
-interactive window that will allow me to look at each timestep of these voxels. 
-there should be multiple different view methods depending on the quantity that wants to be observed.
-for all quantities it should use something like a pooling method to smooth out the data for visualization
+Input: trajectory.h5 from merge_h5.py (every frame), given on the command line.
+
+- Interactive window stepping through the frames; one property shown at a time (Up/Down), voxel
+  type filter, slices, Si surface plane, crater sphere cap, velocity arrows, voxel inspection.
+- Frames are read one at a time from the open file, so the trajectory never has to fit in memory.
+  Colour ranges come from a sample of frames.
+- Smoothing is for display only and toggled with 'b': a NaN-aware 7-voxel box filter. For density
+  and number density an empty voxel counts as 0, so voids stay visible; voxel type is never smoothed.

@@ -1,0 +1,50 @@
+# submit_voxel_pipeline.conf.example — template for submit_voxel_pipeline.conf.
+#
+# Copy it into the directory you will submit from (the analysis directory of one run),
+# name it submit_voxel_pipeline.conf and edit it:
+#
+#   cp ~/util/analysis/shock/from_trajectory/submit_voxel_pipeline.conf.example submit_voxel_pipeline.conf
+#
+# submit_voxel_pipeline.sh reads ./submit_voxel_pipeline.conf (or --config PATH). Outputs,
+# logs, the frame index and the pending list all go under the directory you submit from.
+# The real .conf is gitignored: it holds this run's paths and geometry.
+#
+# Sourced as bash. Available while it is read: $REPO_ROOT (the util checkout) and
+# $WORK_DIR (the directory you submitted from).
+
+# --- Input -------------------------------------------------------------------------
+# The whole trajectory: one LAMMPS text dump holding every frame. Columns are found by
+# name; required: type x y z vx vy vz, and fx fy fz for the pressure:
+#   dump ... custom ... id type x y z vx vy vz fx fy fz
+TRAJECTORY="/path/to/trajectory.lammpstrj"
+
+# --- Rod (Å, absolute box coordinates) -----------------------------------------------
+# The bubble's axis in (y, z). The 50x50 Å rod centred on it gives the hydronium counts and
+# the jet tip.
+Y_CENTER=""
+Z_CENTER=""
+
+# --- Jet tip (merge step) --------------------------------------------------------------
+# After the bubble collapses, the jet tip is the end of the compressed water: rod water
+# density (g/cm³) above this value. Set it above the density of the water the shock has
+# compressed but the jet has not reached (read rod_water_density in a frame just before the
+# collapse), and below the jet's. Changing it only needs the merge to run again.
+JET_COMPRESSED_DENSITY_THRESHOLD=""
+
+# --- Crater analysis (merge step) ---------------------------------------------------
+CRATER_INITIAL_CUTOFF=5.0     # Å below the reference plane for a bin to count as crater
+CRATER_SECONDARY_CUTOFF=3.0   # Å from the first sphere fit for a point to be kept
+SPHERE_Y_CENTER="$Y_CENTER"   # fixed y, z centre of the sphere fit (the jet axis)
+SPHERE_Z_CENTER="$Z_CENTER"
+
+# --- Jobs ---------------------------------------------------------------------------
+VENV_PATH="$REPO_ROOT/analysis/.venv"
+SLURM_ACCOUNT="priyav_216"
+SLURM_PARTITION="priya"
+WORKERS=8                 # processes per frame (= cpus per array task)
+VOXEL_MEM="64G"           # per frame; about (WORKERS + 1) x (100 B x number of voxels + 1.5 GB)
+VOXEL_TIME="01:00:00"     # per frame
+ARRAY_LIMIT=16            # frames running at once (they all read the same file)
+MERGE_MEM="32G"
+MERGE_TIME="02:00:00"
+INDEX_TIME="06:00:00"     # one pass over the whole trajectory to find the frames

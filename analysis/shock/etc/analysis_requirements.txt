@@ -1,0 +1,53 @@
+Design notes for the voxel analysis (the code is the reference; README.md lists the definitions).
+
+# Input
+- One LAMMPS custom text dump holding the whole trajectory (every frame in one file).
+- Columns found by name on the ITEM: ATOMS line. Required: type x y z vx vy vz (unscaled, metal
+  units). For pressure: the forces fx fy fz. Without them the pressure datasets are left out, with
+  a warning.
+- Orthogonal box only (a bounds line with tilt factors is refused). Types 1 Si, 2 O, 3 H.
+- Atoms in any order: no sorting needed.
+- Geometry: silica at low x, water above it, the bubble in the water. The shock comes from high x
+  and the jet moves in -x toward the silica. The bubble does not touch the silica.
+
+# CLI
+  python from_trajectory/voxel_analysis.py --index TRAJ          # TRAJ.frames: "timestep offset length" per frame
+  python from_trajectory/voxel_analysis.py TRAJ OUT.h5 --frame K --y-center Y --z-center Z \
+      [--workers N] [--chunk-bytes B] [--index-file PATH]
+
+# Reading at scale (10^9 atoms per frame, ~130 GB of text)
+- The frame index is one pass over the file looking for "ITEM: TIMESTEP" at line starts, in
+  64 MB blocks. Each array task then seeks straight to its frame.
+- The frame's atom lines are split at newlines into one byte range per worker process (spawned,
+  not forked: polars runs its own threads). Each worker reads its range in chunks (default 256 MB),
+  parses them with polars, and adds to per-voxel sums with np.bincount. The parent adds the
+  workers' sums.
+- Per-voxel sums: count, O count, Si count, Σm, Σm·r (3), Σm·v (3), Σm|v|², Σ|v|, Σ|v| (O), Σf (3), Σr·f,
+  with r taken from the voxel's corner. Every quantity below is a function of these, so atom order does not matter and
+  memory is set by the grid (about 100 B per voxel per worker), not by the atom count.
+- Also kept: the highest Si x per (y, z) column (np.maximum.at), and the atoms inside the
+  hydronium rod (padded), for the neighbour searches.
+- The total atoms read must equal the header's count, or the frame is refused.
+
+# Per-voxel values (10 Å voxels; edge voxels use their real volume)
+  density          = Σm / V                                   g/cm³
+  number_density   = N / V                                    atoms/Å³
+  temperature      = (Σm|v|² - M|v_COM|²) / ((3N - 3) k_B)     K, NaN if N = 1
+  virial_pressure  = Σ(r - r_COM)·f / (3V) = (Σr·f - r_COM·Σf) / (3V)   GPa
+  pressure         = virial_pressure + (Σm|v|² - M|v_COM|²) / (3V)   thermal kinetic part only
+  flow_pressure    = M|v_COM|² / (3V)                          the bulk-flow term, separate
+  avg_speed, avg_O_speed   mean lab-frame speed (all atoms / O atoms), Å/ps
+  v_COM            = Σm·v / M                                 Å/ps
+  voxel_type       0 empty, 1 water, 2 silica (any Si)
+  (rod only) rod_water_density   mass of the rod's water atoms / V per 10 Å x bin: H, and O with no Si
+                   within 2.0 Å; rod_si_max_x   the rod's highest Si
+Values are raw. Smoothing is for visualization only (shock_vis_pyvista.py).
+
+# Hydronium
+O atoms in the 50 x 50 Å rod with >= 3 H assigned to them, where each H is assigned only to its
+nearest O within 1.2 Å. H collected 1.3 Å outside the rod, O 2.6 Å outside, so an H's nearest O is
+always present. Counted per 10 Å x bin.
+
+# Jet tip
+See README.md ("Jet tip"). merge_h5.py finds it from rod_water_density: the bubble's upper wall, a one-frame
+freeze at the collapse, then the end of the compressed water, until the tip reaches the highest Si.

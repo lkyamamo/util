@@ -10,6 +10,7 @@ dependencies = [
     "freud-analysis>=3.4",
     "h5py>=3.16",
     "matplotlib>=3.11",
+    "mpi4py>=4.1.2",
     "numpy>=2.4",
     "ovito>=3.15",
     "pandas>=3.0",

@@ -100,21 +100,6 @@
   "compiled binary; commit the source and build it"
  ],
  [
-  "artifacts",
-  "analysis/shock/test_output/h5/output_1000.h5",
-  "matches .gitignore (force-added?); generated output stays out of git"
- ],
- [
-  "artifacts",
-  "analysis/shock/test_output/h5/output_2000.h5",
-  "matches .gitignore (force-added?); generated output stays out of git"
- ],
- [
-  "artifacts",
-  "analysis/shock/test_output/trajectory.h5",
-  "matches .gitignore (force-added?); generated output stays out of git"
- ],
- [
   "duplicates",
   "analysis/distributions/kenichi_GrNrB/2.xyz_split.sh",
   "identical to analysis/distributions/water_kenichi_GrBa/2.xyz_split.sh, analysis/dynamics/2.xyz_split.sh; share one copy instead"
@@ -271,11 +256,6 @@
  ],
  [
   "run-by-test",
-  "analysis/shock/shock_vis_pyvista.py",
-  "no test runs this script; add one that runs or imports it"
- ],
- [
-  "run-by-test",
   "analysis/structure/count_crossing_bonds.py",
   "no test runs this script; add one that runs or imports it"
  ],
@@ -328,16 +308,6 @@
   "user-paths",
   "analysis/shock/etc/shock_vis_hand.ipynb",
   "hardcoded /Users/loganyamamoto; read it from a .conf/.config or flag (or mark the line 'allow-path'): \"h5_file = '/Users/loganyamamoto/Desktop/Research/grants/geo_sciences/finalized-bubble-collapse/anal"
- ],
- [
-  "user-paths",
-  "analysis/shock/merge_h5.slurm",
-  "hardcoded /home1/lkyamamo; read it from a .conf/.config or flag (or mark the line 'allow-path'): /apps/spack/2406/apps/linux-rocky8-x86_64_v3/gcc-13.3.0/python-3.11.9-x74mtjf/bin/python3 /home1/lky"
- ],
- [
-  "user-paths",
-  "analysis/shock/shock_vis_pyvista.py",
-  "hardcoded /scratch1/lkyamamo; read it from a .conf/.config or flag (or mark the line 'allow-path'): FILEPATH  = '/scratch1/lkyamamo/finalized-bubble-collapse/analysis/small_interface/voxel_0147/trajec"
  ],
  [
   "user-paths",
