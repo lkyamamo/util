@@ -22,7 +22,7 @@ PROPERTIES = ['density', 'pressure', 'virial_pressure', 'flow_pressure', 'temper
               'avg_speed', 'avg_O_speed', 'voxel_type', 'v_COM']
 
 # Shown only in the voxel info panel (not cycled with Up/Down)
-INFO_EXTRA_PROPERTIES = ['number_density', 'water_density']
+INFO_EXTRA_PROPERTIES = ['number_density']
 
 ZERO_BASED_RANGE_PROPERTIES = {'density', 'temperature', 'avg_speed', 'avg_O_speed', 'flow_pressure'}
 

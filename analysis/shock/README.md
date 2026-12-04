@@ -128,5 +128,5 @@ threshold above the shock-compressed water in the layer below the bubble and bel
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-04 on top of `5684c4c`: `python -m pytest -q -p no:anyio` in `analysis/`: 85 passed, 2 deselected, 3 xfailed (35.1 s)
+- Fast: 2026-12-04 on top of `b847b3c`: `python -m pytest -q -p no:anyio` in `analysis/`: 85 passed, 2 deselected, 3 xfailed (39.2 s)
 - Slow: none defined
