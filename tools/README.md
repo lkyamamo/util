@@ -49,7 +49,7 @@ installed and a fake analysis suite, then making the commits and pushes each rul
 |---|---|---|
 | `test_code_without_plan_trailer_is_refused`, `test_plan_in_same_commit_as_code_is_refused`, `test_draft_plan_is_refused`, `test_plan_missing_a_verification_subsection_is_refused`, `test_bare_na_is_refused`, `test_file_outside_plan_scope_is_refused` | known answer | Each plan rule refuses the commit built to break it, naming the rule |
 | `test_complete_plan_with_code_and_test_is_allowed_and_recorded`, `test_second_run_replaces_the_block` | known answer, invariant | A valid commit passes; its README block names the parent commit and pass count; a second commit replaces the block rather than appending |
-| `test_analysis_change_without_test_change_is_refused`, `test_verified_by_an_exercising_test_is_allowed`, `test_verified_by_a_test_that_does_not_exercise_the_file_is_refused`, `test_new_script_no_test_runs_is_refused` | known answer | Pairing, the `Verified-by:` escape, run-by-test |
+| `test_analysis_change_without_test_change_is_refused`, `test_verified_by_an_exercising_test_is_allowed`, `test_verified_by_a_test_that_does_not_exercise_the_file_is_refused`, `test_new_script_no_test_runs_is_refused`, `test_shell_script_with_a_test_that_names_it_is_allowed`, `test_shell_script_no_test_names_is_refused` | known answer | Pairing (Python and shell scripts), the `Verified-by:` escape, run-by-test |
 | `test_readme_without_verification_section_is_refused`, `test_readme_that_omits_the_file_is_refused`, `test_manual_code_without_block_update_is_refused`, `test_manual_code_with_block_update_is_allowed`, `test_two_last_verified_blocks_are_refused` | known answer | README verification and the single last-run block |
 | `test_undeclared_import_is_an_error_in_analysis`, `test_undeclared_import_is_a_warning_elsewhere` | known answer | Dependency strictness by area |
 | `test_docs_and_plan_only_commit_needs_no_plan`, `test_pure_rename_needs_no_plan` | invariant | A commit that changes no code is never blocked by the plan rules |
@@ -66,5 +66,5 @@ approval rule fails `test_draft_plan_is_refused`.
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-11-13 on top of `875f945`: `python -m unittest discover -s tools/tests -q` in `./`: 35 tests OK (39.1 s)
+- Fast: 2026-12-04 on top of `e5886a7`: `python -m unittest discover -s tools/tests -q` in `./`: 37 tests OK (38.8 s)
 - Slow: none defined

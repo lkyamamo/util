@@ -319,7 +319,7 @@ def referenced_names(source):
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
-            names.update(re.findall(r"[\w.-]+\.py\b", node.value))
+            names.update(re.findall(r"[\w.-]+\.(?:py|sh)\b", node.value))
         elif isinstance(node, ast.Import):
             names.update(a.name.split(".")[-1] for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:

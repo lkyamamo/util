@@ -227,6 +227,13 @@ class GateTest(unittest.TestCase):
         return {"analysis/foo/calc.py": CALC + f"\n# revision {n}\n",
                 "analysis/foo/test_calc.py": TEST_CALC + f"assert double({n}) == {2 * n}\n"}
 
+    def shell_script(self, named):
+        """A new shell script, and a new test whose only file name is `named`."""
+        return {"analysis/foo/go.sh": "#!/bin/bash\necho 4\n",
+                "analysis/foo/test_go.py": f"NAME = '{named}'\nassert NAME\n",
+                "analysis/foo/README.md": FOO_README.replace(
+                    "`calc.py` (", "`calc.py`, `test_go.py` checks `go.sh` (")}
+
     # plan before code --------------------------------------------------------
 
     def test_code_without_plan_trailer_is_refused(self):
@@ -292,6 +299,13 @@ class GateTest(unittest.TestCase):
         files = {"analysis/foo/extra.py": "Y = 2\n", "analysis/foo/README.md": FOO_README.replace(
             "`calc.py`", "`calc.py` and `extra.py`")}
         self.assertRefused(self.commit("Add extra\n\nPlan: plans/work.md", files), "run-by-test", "extra.py")
+
+    def test_shell_script_with_a_test_that_names_it_is_allowed(self):
+        self.assertAllowed(self.commit("Add go\n\nPlan: plans/work.md", self.shell_script("go.sh")))
+
+    def test_shell_script_no_test_names_is_refused(self):
+        self.assertRefused(self.commit("Add go\n\nPlan: plans/work.md", self.shell_script("other.txt")),
+                           "paired", "analysis/foo/go.sh")
 
     # documentation ---------------------------------------------------------
 
