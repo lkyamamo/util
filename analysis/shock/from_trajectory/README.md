@@ -55,5 +55,5 @@ and `../test_merge_h5.py` also run `voxel_analysis.py`, as the reference for the
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-04 on top of `5684c4c`: `python -m pytest -q -p no:anyio` in `analysis/`: 85 passed, 2 deselected, 3 xfailed (35.1 s)
+- Fast: 2026-12-04 on top of `c022641`: `python -m pytest -q -p no:anyio` in `analysis/`: 57 passed, 2 deselected (25.8 s)
 - Slow: none defined
