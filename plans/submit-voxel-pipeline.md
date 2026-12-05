@@ -1,6 +1,6 @@
 # The voxel submit script, and a commit gate that sees tests of shell scripts
 
-**State:** draft (only the owner sets `approved`; code may follow once it is committed approved)
+**State:** approved
 
 ## Goal
 
