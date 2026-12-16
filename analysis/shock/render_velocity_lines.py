@@ -6,7 +6,8 @@
 Each step named gives figs/velocity_lines_<step>.png: the streamlines of velocity_lines.py as tubes coloured by
 speed (km/s), over a translucent cut through the bubble's axis, the mean of --cut-property over the voxels within
 --cut-half-width voxels of the plane y = bubble centre. Empty voxels are transparent in the cut. Only the steps
-named are drawn. --view reads a camera (JSON: position, focal_point, up, parallel_scale) so a series matches;
+named are drawn. The default camera is the x-z view turned by --azimuth (25°) about z and raised by
+--elevation (15°). --view reads a camera (JSON: position, focal_point, up, parallel_scale) so a series matches;
 --save-view writes the one used.
 """
 
@@ -44,19 +45,25 @@ def cut_plane(fs, frame, prop, y_centre, half_width):
     return img
 
 
-def default_camera(fs, centre):
-    """Facing the x-z plane from -y, z up, so +x points right (the viewer's starting view)."""
+def default_camera(fs, centre, azimuth=0.0, elevation=0.0):
+    """The x-z view from -y (z up, +x to the right; the viewer's starting view), turned by azimuth degrees about z
+    (toward +x) and raised by elevation degrees. Up stays as close to +z as the view allows."""
     extent = np.array(fs.shape) * fs.voxel_size
-    focal = [float(fs.centres(0).mean()), float(centre[1]), float(fs.centres(2).mean())]
-    return {'position': [focal[0], focal[1] - 3.0 * float(extent.max()), focal[2]],
-            'focal_point': focal, 'up': [0.0, 0.0, 1.0],
+    focal = np.array([fs.centres(0).mean(), float(centre[1]), fs.centres(2).mean()])
+    az, el = np.radians(azimuth), np.radians(elevation)
+    toward_camera = np.array([np.sin(az) * np.cos(el), -np.cos(az) * np.cos(el), np.sin(el)])
+    up = np.array([0.0, 0.0, 1.0]) - np.sin(el) * toward_camera
+    up /= np.linalg.norm(up)
+    return {'position': (focal + 3.0 * float(extent.max()) * toward_camera).tolist(),
+            'focal_point': focal.tolist(), 'up': up.tolist(),
             'parallel_scale': 0.55 * float(max(extent[0], extent[2]))}
 
 
 def render_step(fs, step, seeds, centre, args, camera, out_png):
     import pyvista as pv
     frame = fs.by_step(step)
-    lines = streamlines(frame_field(fs, frame, parse_box(args.box), args.smooth), seeds, args.max_length)
+    lines = streamlines(frame_field(fs, frame, parse_box(args.box), args.smooth), seeds, args.max_length,
+                        args.min_speed)
     cut = cut_plane(fs, frame, args.cut_property, centre[1], args.cut_half_width)
 
     pl = pv.Plotter(off_screen=True, window_size=tuple(args.window_size))
@@ -68,7 +75,7 @@ def render_step(fs, step, seeds, centre, args, camera, out_png):
                                  'position_x': 0.90, 'position_y': 0.15, 'height': 0.7})
     if lines.n_points:
         radius = args.tube_radius * fs.voxel_size
-        clim = args.speed_range or (0.0, float(lines['speed_kms'].max()))
+        clim = args.speed_range or (args.min_speed, float(lines['speed_kms'].max()))
         pl.add_mesh(lines.tube(radius=radius, n_sides=8), scalars='speed_kms', cmap=args.line_cmap,
                     clim=clim, show_scalar_bar=True,
                     scalar_bar_args={'title': 'speed (km/s)', 'color': 'white', 'vertical': True,
@@ -98,12 +105,16 @@ def main(argv=None):
     p.add_argument('--cut-opacity', type=float, default=0.5)
     p.add_argument('--cut-cmap', default='viridis')
     p.add_argument('--speed-range', nargs=2, type=float,
-                   help="colour range of the lines, km/s (default 0 to the fastest)")
+                   help="colour range of the lines, km/s (default --min-speed to the fastest)")
     p.add_argument('--line-cmap', default='turbo')
     p.add_argument('--tube-radius', type=float, default=0.15, help="voxels (default 0.15)")
     p.add_argument('--window-size', nargs=2, type=int, default=[1600, 1200])
     p.add_argument('--label', help="text above the time")
-    p.add_argument('--view', help="camera JSON to use")
+    p.add_argument('--view', help="camera JSON to use (overrides --azimuth and --elevation)")
+    p.add_argument('--azimuth', type=float, default=25.0,
+                   help="degrees the default camera turns about z from the x-z view (default 25)")
+    p.add_argument('--elevation', type=float, default=15.0,
+                   help="degrees the default camera is raised above the x-y plane (default 15)")
     p.add_argument('--save-view', help="write the camera used to this JSON")
     args = p.parse_args(argv)
 
@@ -120,7 +131,10 @@ def main(argv=None):
             centre, _ = bubble(fs, args)
         else:
             centre = np.array([fs.centres(a).mean() for a in range(3)])
-        camera = json.loads(Path(args.view).read_text()) if args.view else default_camera(fs, centre)
+        if args.view:
+            camera = json.loads(Path(args.view).read_text())
+        else:
+            camera = default_camera(fs, centre, args.azimuth, args.elevation)
         if args.save_view:
             Path(args.save_view).write_text(json.dumps(camera, indent=2))
         for step in args.steps:

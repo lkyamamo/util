@@ -12,7 +12,8 @@ occupancy falls below 1/2, so lines end on the bubble wall or the piston gap and
 
 Seeds (default): a Fibonacci lattice on the sphere of radius R + --seed-offset around the bubble at step 0, the
 largest connected group of empty voxels that touches neither x face (the gap behind the piston touches one).
-y and z are not treated as periodic. Speeds are stored in km/s (1 Å/ps = 0.1 km/s).
+y and z are not treated as periodic. Speeds are stored in km/s (1 Å/ps = 0.1 km/s). A line also ends where it
+is slower than --min-speed (default 0.75 km/s), and a seed slower than that gives none.
 """
 
 import argparse
@@ -26,6 +27,7 @@ from scipy import ndimage
 GRID_ATTRS = ('nx', 'ny', 'nz', 'xlo', 'ylo', 'zlo', 'voxel_size')
 KMS_PER_ANGSTROM_PS = 0.1
 MAX_STEP_VOXELS = 0.25          # largest integration step, in voxels
+DEFAULT_MIN_SPEED_KMS = 0.75    # lines end below this speed (the scripts' and the viewer's default)
 WATER_CUTOFF = 0.5              # lines end where the interpolated occupancy falls below this
 GOLDEN_ANGLE = np.pi * (3.0 - np.sqrt(5.0))
 
@@ -208,19 +210,21 @@ def _cells(poly):
     return out
 
 
-def streamlines(field, seeds, max_length=None):
-    """Streamlines through field from each seed, both ways, cut where the water occupancy falls below 1/2.
-    PolyData with one polyline per seed and direction; point data 'speed_kms', cell data 'seed_id' and
-    'direction' (+1 forward, -1 backward). A seed outside the water gives no line."""
+def streamlines(field, seeds, max_length=None, min_speed_kms=0.0):
+    """Streamlines through field from each seed, both ways, cut where the water occupancy falls below 1/2 or the
+    speed below min_speed_kms. PolyData with one polyline per seed and direction; point data 'speed_kms', cell
+    data 'seed_id' and 'direction' (+1 forward, -1 backward). A seed outside the water, or slower than the
+    minimum, gives no line."""
     import pyvista as pv
     seeds = np.atleast_2d(np.asarray(seeds, dtype=np.float64))
     spacing = float(field.spacing[0])
+    min_speed = float(min_speed_kms) / KMS_PER_ANGSTROM_PS          # Å/ps
     if max_length is None:
         max_length = float(np.linalg.norm(np.subtract(field.bounds[1::2], field.bounds[0::2])))
-    traced = field.streamlines_from_source(
-        pv.PolyData(seeds), vectors='velocity', integrator_type=45, integration_direction='both',
+    traced = field.streamlines_from_source(        # VTK stops below half the minimum, so a line always holds a
+        pv.PolyData(seeds), vectors='velocity', integrator_type=45, integration_direction='both',   # point past it
         initial_step_length=0.1, step_unit='cl', min_step_length=0.001, max_step_length=MAX_STEP_VOXELS,
-        max_steps=int(4 * max_length / spacing / MAX_STEP_VOXELS) + 100, terminal_speed=1e-9,
+        max_steps=int(4 * max_length / spacing / MAX_STEP_VOXELS) + 100, terminal_speed=max(0.5 * min_speed, 1e-9),
         max_error=1e-8, max_length=float(max_length), compute_vorticity=False, interpolator_type='point')
 
     points, lines, seed_ids, directions, speed = [], [], [], [], []
@@ -230,13 +234,18 @@ def streamlines(field, seeds, max_length=None):
         pts = traced.points[ids]
         water = traced.point_data['water'][ids]
         vel = traced.point_data['velocity'][ids]
-        if len(ids) < 2 or water[0] < WATER_CUTOFF:
+        spd = np.linalg.norm(vel, axis=1)
+        if len(ids) < 2 or water[0] < WATER_CUTOFF or spd[0] < min_speed:
             continue
         direction = -1 if np.dot(vel[0], pts[1] - pts[0]) < 0 else 1
-        dry = np.flatnonzero(water < WATER_CUTOFF)
-        if len(dry):                        # end where the occupancy crosses 1/2, between the last wet point
-            j = int(dry[0])                 # and the first dry one (linear, as the interpolation is along a step)
-            f = (water[j - 1] - WATER_CUTOFF) / (water[j - 1] - water[j])
+        stop = np.flatnonzero((water < WATER_CUTOFF) | (spd < min_speed))
+        if len(stop):                       # end where the occupancy crosses 1/2 or the speed the minimum,
+            j = int(stop[0])                # between the last good point and the first bad one (linear along
+            f = 1.0                         # the step), at whichever crossing comes first
+            if water[j] < WATER_CUTOFF:
+                f = min(f, (water[j - 1] - WATER_CUTOFF) / (water[j - 1] - water[j]))
+            if spd[j] < min_speed:
+                f = min(f, (spd[j - 1] - min_speed) / (spd[j - 1] - spd[j]))
             pts = np.vstack([pts[:j], pts[j - 1] + f * (pts[j] - pts[j - 1])])
             vel = np.vstack([vel[:j], vel[j - 1] + f * (vel[j] - vel[j - 1])])
         keep = len(pts)
@@ -284,6 +293,8 @@ def add_common_arguments(p):
                    help="limit the field to this box (Å); default the whole grid")
     p.add_argument('--smooth', action='store_true', help="the viewer's 7³ NaN-aware mean of v_COM first")
     p.add_argument('--max-length', type=float, help="longest line each way, Å (default the box diagonal)")
+    p.add_argument('--min-speed', type=float, default=DEFAULT_MIN_SPEED_KMS,
+                   help=f"km/s: a line ends where it is slower (default {DEFAULT_MIN_SPEED_KMS}; 0 for none)")
     s = p.add_argument_group('seeds (default: a sphere around the bubble at step 0)')
     s.add_argument('--n-seeds', type=int, default=400)
     s.add_argument('--seed-offset', type=float, default=1.0, help="voxels outside the bubble radius")
@@ -348,7 +359,7 @@ def main(argv=None):
         seeds = seeds_from_args(fs, args)
         for step in args.steps:
             field = frame_field(fs, fs.by_step(step), parse_box(args.box), args.smooth)
-            lines = streamlines(field, seeds, args.max_length)
+            lines = streamlines(field, seeds, args.max_length, args.min_speed)
             path = out / f'velocity_lines_{step}.vtp'
             lines.save(path)
             n = 0 if lines.n_points == 0 else lines.n_cells

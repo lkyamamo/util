@@ -245,7 +245,8 @@ class VoxelGrid:
         field = velocity_lines.field_from_arrays(self.frame('v_COM'), self.frame('voxel_type'),
                                                  origin=lo + 0.5 * self.voxel_size_real,
                                                  spacing=self.voxel_size_real)
-        lines = velocity_lines.streamlines(field, lo + np.asarray(seeds) * to_angstrom)
+        lines = velocity_lines.streamlines(field, lo + np.asarray(seeds) * to_angstrom,
+                                           min_speed_kms=velocity_lines.DEFAULT_MIN_SPEED_KMS)
         if lines.n_points:
             lines.points = (lines.points - lo) / to_angstrom
         return lines

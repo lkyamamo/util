@@ -63,6 +63,22 @@ def test_render_writes_a_png_per_step_asked_at_the_size_asked(tmp_path, frames):
     assert not any(none.iterdir())
 
 
+def test_default_camera_is_the_xz_view_turned_and_raised(frames):
+    folder, c = frames
+    with t.vl.FrameSet([folder / 'output_0.h5']) as fs:
+        flat = rv.default_camera(fs, c)
+        tilted = rv.default_camera(fs, c, azimuth=25.0, elevation=15.0)
+    d = np.subtract(flat['position'], flat['focal_point'])
+    assert d[0] == pytest.approx(0.0, abs=1e-9) and d[2] == pytest.approx(0.0, abs=1e-9) and d[1] < 0
+    assert flat['up'] == pytest.approx([0.0, 0.0, 1.0])
+    d = np.subtract(tilted['position'], tilted['focal_point'])
+    assert np.linalg.norm(d) == pytest.approx(np.linalg.norm(np.subtract(flat['position'], flat['focal_point'])))
+    assert np.degrees(np.arctan2(d[0], -d[1])) == pytest.approx(25.0)                  # turned toward +x
+    assert np.degrees(np.arcsin(d[2] / np.linalg.norm(d))) == pytest.approx(15.0)      # raised
+    up = np.asarray(tilted['up'])
+    assert np.dot(up, d) == pytest.approx(0.0, abs=1e-9) and up[2] > 0.9               # normal to the view, ~ +z
+
+
 def test_cut_is_the_nan_aware_mean_of_the_voxels_beside_the_plane(tmp_path):
     lo, shape = np.zeros(3), (6, 9, 5)
     vt = np.ones(shape, dtype=np.uint8)

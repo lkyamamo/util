@@ -98,7 +98,8 @@ Only the steps named are drawn. Per-frame files work, so a few frames can be cop
 ```
 python velocity_lines.py voxel_output/output_{0,30000,40000}.h5 --steps 30000,40000 --out lines/
 python render_velocity_lines.py trajectory.h5 --steps 30000,40000 --timestep-size 0.00025 \
-    --seed-band 30 --n-seeds 150 --cut-property density --out figs/ [--smooth] [--save-view v.json | --view v.json]
+    --seed-band 30 --n-seeds 150 --smooth --out figs/ [--min-speed 0.75] [--azimuth 25 --elevation 15] \
+    [--save-view v.json | --view v.json]
 ```
 
 - **Field:** `v_COM` at the voxel centres, trilinear between them. VTK's RK4-5 tracer, steps of at most a quarter voxel.
@@ -111,7 +112,11 @@ python render_velocity_lines.py trajectory.h5 --steps 30000,40000 --timestep-siz
 - **The cut:** the NaN-aware mean of `--cut-property` over the voxels within `--cut-half-width` of the plane
   y = bubble centre.
 - **Speeds** are in km/s, in the lab frame.
-- **In still water** a line follows the voxel noise; `--smooth` (the viewer's 7³ mean) quiets it.
+- **Minimum speed:** a line ends where it is slower than `--min-speed` (default 0.75 km/s; 0 for none), cut at the
+  crossing. A slower seed gives no line, which drops the lines that only follow voxel noise in still water. The
+  viewer uses the same 0.75 km/s.
+- **Camera:** the default is the x-z view turned 25° about z toward +x (`--azimuth`) and raised 15°
+  (`--elevation`). `--view` overrides it.
 - **The renderer** needs an off-screen-capable VTK: the pip wheel's EGL/OSMesa on CARC.
 
 ## Verification
@@ -147,6 +152,7 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 | `test_cavity_is_found_and_the_piston_gap_ignored` | known answer | Carved R = 150 Å sphere with an empty slab at the top x face, xlo = −37 Å: centre, R, voxel count | half a voxel; one voxel; exact |
 | `test_no_cavity_is_an_error` | known answer | Only the piston gap empty: refused | — |
 | `test_seed_positions_in_angstrom_map_to_the_right_voxel` | known answer | vx = 0.1(x + 100) on a grid with xlo = −37 Å: origin, spacing and dimensions, and the speed at a seed equal to 0.01(x + 100) km/s | 1e-5 relative |
+| `test_lines_end_at_the_minimum_speed` | known answer | vx = 0.1x Å/ps: traced toward smaller x, the line ends at x = 75 Å (0.75 km/s), its slowest point is 0.75 km/s, a 0.5 km/s seed gives no line, and with no minimum it goes further | 1e-3 Å; 1e-4 km/s |
 | `test_sphere_seeds_lie_on_the_sphere_and_in_the_band` | known answer | Seeds on the sphere, evenly spread; all n within the band | 1e-8; 1 Å |
 | `test_cutting_the_box_leaves_the_lines_unchanged` | invariant | A sub-box holding the line gives the same points | 1e-4 Å |
 | `test_scaling_the_velocity_leaves_the_line_shapes_unchanged` | invariant | v × 7.5 in the synthetic collapse: the same curves and wall end points | 0.1 Å (curve to curve) |
@@ -154,10 +160,11 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 | `test_lines_match_solve_ivp_on_a_trilinear_interpolant[rotation, linear]` | independent implementation | scipy `solve_ivp` (RK45, rtol 1e-9) in arc length on `RegularGridInterpolator` of the same voxels | 0.1 Å (point to curve) |
 | `test_per_frame_files_are_ordered_by_step_and_checked_for_one_grid`, `test_trajectory_frames_are_read_by_step` | known answer | Both inputs read by MD step whatever the path order; a file on another grid refused; a missing step a `KeyError` | exact |
 | `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; a step not in the inputs is refused before any is written; the bubble comes from `output_0.h5` beside the inputs; seeds at R + 1 voxel | 1e-3 Å |
-| `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, seeds (plus 50 around a picked voxel) and lines equal `velocity_lines.py`'s in Å | 1e-3 Å |
+| `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, seeds (plus 50 around a picked voxel) and lines (0.75 km/s minimum) equal `velocity_lines.py`'s in Å | 1e-3 Å |
 | `test_pinned_collapse_lines` | regression | The forward ends of five seeds in the synthetic collapse (pyvista 0.49.2, VTK 9.7.2), each on the wall; a change means the field building or tracer settings changed | 0.5 Å |
 | `test_real_frames_are_read_correctly` | known answer on real data | Runs only when `SHOCK_REAL_VOXELS` names 0328's `voxel_output` (skipped in CI). 104 × 60 × 60 at 10 Å, xlo = −1.064 Å; 200 random voxels sit at their centres with their `v_COM` (0 where empty, and empty is exactly NaN `v_COM`); steps ordered; the step-0 bubble is 12,454 voxels at (697.9, 300, 300) Å, R 143.8 Å, measured by hand; a line from a water voxel stays in the box | 1e-6; 5 Å; 10 Å |
 | `test_render_writes_a_png_per_step_asked_at_the_size_asked` | known answer | Off-screen: one PNG per step asked, at the window size; `--save-view` writes a camera and `--view` reads it back; a missing step draws nothing. No pixels compared (they change with VTK) | exact |
+| `test_default_camera_is_the_xz_view_turned_and_raised` | known answer | At (0°, 0°), the x-z view from −y with z up. At (25°, 15°), the view direction has those angles at the same distance, with up normal to it and near +z | 1e-9 |
 | `test_cut_is_the_nan_aware_mean_of_the_voxels_beside_the_plane` | known answer | Density = y index: the cut's mean over 3 layers is 4, 4 with the centre layer empty, NaN when all are | 1e-8 |
 
 - **Mutation check** (done once, by hand):
@@ -184,5 +191,5 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-16 on top of `b4007dc`: `python -m pytest -q -p no:anyio` in `analysis/`: 78 passed, 1 skipped, 2 deselected (32.9 s)
+- Fast: 2026-12-16 on top of `44012af`: `python -m pytest -q -p no:anyio` in `analysis/`: 80 passed, 1 skipped, 2 deselected (34.7 s)
 - Slow: none defined

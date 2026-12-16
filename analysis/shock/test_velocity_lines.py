@@ -211,6 +211,23 @@ def test_seed_positions_in_angstrom_map_to_the_right_voxel(tmp_path):
     assert lines['speed_kms'][0] == pytest.approx(0.01 * (11.3 + 100.0), rel=1e-5)
 
 
+def test_lines_end_at_the_minimum_speed():
+    # vx = 0.1 x Å/ps along x: the speed is linear along the line, so a line traced toward smaller x reaches
+    # 0.75 km/s (7.5 Å/ps) at exactly x = 75 Å; forward it speeds up and runs to the end of the grid
+    lo, shape = np.zeros(3), (30, 4, 4)
+    g = grid_points(lo, shape)
+    v = np.zeros(shape + (3,))
+    v[..., 0] = 0.1 * g[..., 0]
+    f = field(v, water(shape), lo)
+    lines = vl.streamlines(f, [[200.0, 20.0, 20.0]], min_speed_kms=0.75)
+    back, fwd = one_way(lines, -1)[0], one_way(lines, 1)[0]
+    assert back[-1, 0] == pytest.approx(75.0, abs=1e-3)
+    assert lines['speed_kms'].min() == pytest.approx(0.75, abs=1e-4)
+    assert fwd[-1, 0] >= centres(0.0, 30)[-1] - VS          # out of the grid (RK4-5's trial step leaves it early)
+    assert vl.streamlines(f, [[50.0, 20.0, 20.0]], min_speed_kms=0.75).n_points == 0   # 0.5 km/s: no line
+    assert one_way(vl.streamlines(f, [[200.0, 20.0, 20.0]]), -1)[0][-1, 0] < 75.0 - VS  # no minimum: further
+
+
 def test_sphere_seeds_lie_on_the_sphere_and_in_the_band():
     c = np.array([10.0, 20.0, 30.0])
     s = vl.sphere_seeds(c, 50.0, 300)
@@ -350,7 +367,8 @@ def test_viewer_lines_are_the_angstrom_lines_in_display_units(tmp_path):
         picked = grid.streamline_seeds(picked=(35, 15, 15))
     assert len(picked) == len(seeds) + vis.STREAMLINE_PICK_SEEDS
     with vl.FrameSet([path]) as fs:
-        angstrom = vl.line_points(vl.streamlines(vl.frame_field(fs, fs.by_step(0)), lo + seeds * VS))
+        angstrom = vl.line_points(vl.streamlines(vl.frame_field(fs, fs.by_step(0)), lo + seeds * VS,
+                                                 min_speed_kms=vl.DEFAULT_MIN_SPEED_KMS))
     assert len(display) == len(angstrom) > 0
     for (s1, d1, p1), (s2, d2, p2) in zip(display, angstrom):
         assert (s1, d1) == (s2, d2) and np.allclose(lo + p1 * VS, p2, atol=1e-3)
