@@ -112,6 +112,21 @@ def collapse_case(lo=(0.0, 0.0, 0.0), shape=(40, 30, 30)):
 
 # ------------------------------------------------------------------------------------------ known answer
 
+@pytest.mark.parametrize('direction, signs', [('forward', [1]), ('backward', [-1]), ('both', [-1, 1])])
+def test_direction_chooses_the_lines_from_each_seed(direction, signs):
+    lo, shape = np.zeros(3), (20, 8, 8)
+    v = np.zeros(shape + (3,))
+    v[..., 0] = -30.0                                                        # flow along −x
+    seeds = [[150.0, 40.0, 40.0], [120.0, 30.0, 50.0]]
+    lines = vl.line_points(vl.streamlines(field(v, water(shape), lo), seeds, direction=direction))
+    assert sorted(d for _, d, _ in lines) == sorted(signs * 2)
+    for sid, d, pts in lines:
+        assert np.allclose(pts[0], seeds[sid])                               # every line starts at its seed
+        assert np.sign(pts[-1, 0] - pts[0, 0]) == -d                         # forward goes along v (−x)
+    with pytest.raises(ValueError, match='direction'):
+        vl.streamlines(field(v, water(shape), lo), seeds, direction='up')
+
+
 def test_uniform_flow_gives_a_straight_line_to_the_box_face():
     lo, shape = np.zeros(3), (20, 8, 8)
     v = np.zeros(shape + (3,))
@@ -427,6 +442,7 @@ def test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them(tmp_pa
     assert '60 seeds' in proc.stdout
     import pyvista as pv
     lines = pv.read(out / 'velocity_lines_200.vtp')
+    assert (lines.cell_data['direction'] == 1).all()                         # forward only, by default
     seeds = lines.points[[ids[0] for ids in vl._cells(lines)]]
     with pytest.raises(AssertionError, match='--seed-cap 180'):                  # the band is whole-sphere only
         run_script(VL_PATH, frames / 'output_100.h5', '--steps', '100', '--seed-band', '20', '--out', tmp_path / 'b')
@@ -457,7 +473,8 @@ def test_viewer_lines_are_the_angstrom_lines_in_display_units(tmp_path):
     assert len(picked) == len(seeds) + vis.STREAMLINE_PICK_SEEDS
     with vl.FrameSet([path]) as fs:
         angstrom = vl.line_points(vl.streamlines(vl.frame_field(fs, fs.by_step(0)), lo + seeds * VS,
-                                                 min_speed_kms=vl.DEFAULT_MIN_SPEED_KMS))
+                                                 min_speed_kms=vl.DEFAULT_MIN_SPEED_KMS,
+                                                 direction=vl.DEFAULT_DIRECTION))
     assert len(display) == len(angstrom) > 0
     for (s1, d1, p1), (s2, d2, p2) in zip(display, angstrom):
         assert (s1, d1) == (s2, d2) and np.allclose(lo + p1 * VS, p2, atol=1e-3)

@@ -12,7 +12,8 @@ occupancy falls below 1/2, so lines end on the bubble wall or the piston gap and
 
 Seeds (default): on the wall of the bubble at step 0, --seed-offset (1 Å) outside it, where rays from its centre
 in directions spread evenly over the cap within --seed-cap (45°) of --cap-axis (+x, upstream) leave it, so the
-lines form a round bundle. The wall is where the mask's trilinear interpolation crosses 1/2. The bubble is the
+lines form a round bundle. Lines are traced forward, with the flow, from the seeds (--direction), so they start
+on the bubble surface. The wall is where the mask's trilinear interpolation crosses 1/2. The bubble is the
 largest connected group of empty voxels that touches neither x face (the gap behind the piston touches one).
 y and z are not treated as periodic. Speeds are stored in km/s (1 Å/ps = 0.1 km/s). A line also ends where it
 is slower than --min-speed (default 0.75 km/s), and a seed slower than that gives none.
@@ -30,6 +31,7 @@ GRID_ATTRS = ('nx', 'ny', 'nz', 'xlo', 'ylo', 'zlo', 'voxel_size')
 KMS_PER_ANGSTROM_PS = 0.1
 MAX_STEP_VOXELS = 0.25          # largest integration step, in voxels
 DEFAULT_MIN_SPEED_KMS = 0.75    # lines end below this speed (the scripts' and the viewer's default)
+DEFAULT_DIRECTION = 'forward'   # with the flow from the seeds; backward runs upstream to the mirror wall
 WATER_CUTOFF = 0.5              # lines end where the interpolated occupancy falls below this
 GOLDEN_ANGLE = np.pi * (3.0 - np.sqrt(5.0))
 DEFAULT_CAP_DEG = 45.0          # seeds on the cap within this angle of the cap axis
@@ -266,19 +268,21 @@ def _cells(poly):
     return out
 
 
-def streamlines(field, seeds, max_length=None, min_speed_kms=0.0):
+def streamlines(field, seeds, max_length=None, min_speed_kms=0.0, direction='both'):
     """Streamlines through field from each seed, both ways, cut where the water occupancy falls below 1/2 or the
     speed below min_speed_kms. PolyData with one polyline per seed and direction; point data 'speed_kms', cell
     data 'seed_id' and 'direction' (+1 forward, -1 backward). A seed outside the water, or slower than the
-    minimum, gives no line."""
+    minimum, gives no line. direction: 'forward' (with the flow), 'backward' or 'both'."""
     import pyvista as pv
+    if direction not in ('forward', 'backward', 'both'):
+        raise ValueError(f"direction must be forward, backward or both, not {direction!r}")
     seeds = np.atleast_2d(np.asarray(seeds, dtype=np.float64))
     spacing = float(field.spacing[0])
     min_speed = float(min_speed_kms) / KMS_PER_ANGSTROM_PS          # Å/ps
     if max_length is None:
         max_length = float(np.linalg.norm(np.subtract(field.bounds[1::2], field.bounds[0::2])))
     traced = field.streamlines_from_source(        # VTK stops below half the minimum, so a line always holds a
-        pv.PolyData(seeds), vectors='velocity', integrator_type=45, integration_direction='both',   # point past it
+        pv.PolyData(seeds), vectors='velocity', integrator_type=45, integration_direction=direction,   # point past it
         initial_step_length=0.1, step_unit='cl', min_step_length=0.001, max_step_length=MAX_STEP_VOXELS,
         max_steps=int(4 * max_length / spacing / MAX_STEP_VOXELS) + 100, terminal_speed=max(0.5 * min_speed, 1e-9),
         max_error=1e-8, max_length=float(max_length), compute_vorticity=False, interpolator_type='point')
@@ -349,6 +353,8 @@ def add_common_arguments(p):
                    help="limit the field to this box (Å); default the whole grid")
     p.add_argument('--smooth', action='store_true', help="the viewer's 7³ NaN-aware mean of v_COM first")
     p.add_argument('--max-length', type=float, help="longest line each way, Å (default the box diagonal)")
+    p.add_argument('--direction', choices=('forward', 'backward', 'both'), default=DEFAULT_DIRECTION,
+                   help="trace with the flow from the seeds (default forward), against it, or both")
     p.add_argument('--min-speed', type=float, default=DEFAULT_MIN_SPEED_KMS,
                    help=f"km/s: a line ends where it is slower (default {DEFAULT_MIN_SPEED_KMS}; 0 for none)")
     s = p.add_argument_group('seeds (default: a sphere around the bubble at step 0)')
@@ -445,7 +451,7 @@ def main(argv=None):
         seeds = seeds_from_args(fs, args)
         for step in args.steps:
             field = frame_field(fs, fs.by_step(step), parse_box(args.box), args.smooth)
-            lines = streamlines(field, seeds, args.max_length, args.min_speed)
+            lines = streamlines(field, seeds, args.max_length, args.min_speed, args.direction)
             path = out / f'velocity_lines_{step}.vtp'
             lines.save(path)
             n = 0 if lines.n_points == 0 else lines.n_cells

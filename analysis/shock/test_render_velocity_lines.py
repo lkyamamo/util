@@ -63,6 +63,18 @@ def test_render_writes_a_png_per_step_asked_at_the_size_asked(tmp_path, frames):
     assert not any(none.iterdir())
 
 
+def test_render_traces_forward_by_default_and_passes_the_direction_on(tmp_path, frames):
+    folder, _ = frames
+
+    def n_lines(*extra):
+        proc = run_script(RENDER, folder / 'output_0.h5', '--steps', '0', '--timestep-size', '0.00025',
+                          '--n-seeds', '30', '--window-size', '160', '120', '--out', tmp_path / 'd', *extra)
+        return int(proc.stdout.split(':')[1].split()[0])
+
+    forward, both = n_lines(), n_lines('--direction', 'both')
+    assert forward == n_lines('--direction', 'forward') and 0 < forward < both
+
+
 def test_default_camera_is_the_xz_view_turned_and_raised(frames):
     folder, c = frames
     with t.vl.FrameSet([folder / 'output_0.h5']) as fs:

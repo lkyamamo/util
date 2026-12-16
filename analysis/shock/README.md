@@ -117,6 +117,9 @@ python render_velocity_lines.py trajectory.h5 --steps 30000,40000 --timestep-siz
 - **The cut:** the NaN-aware mean of `--cut-property` over the voxels within `--cut-half-width` of the plane
   y = bubble centre.
 - **Speeds** are in km/s, in the lab frame.
+- **Direction:** lines are traced forward from the seeds, with the flow (`--direction forward`, the default and
+  the viewer's), so they start on the bubble surface. `backward` runs upstream to the mirror wall; `both` draws
+  the two.
 - **Minimum speed:** a line ends where it is slower than `--min-speed` (default 0.75 km/s; 0 for none), cut at the
   crossing. A slower seed gives no line, which drops the lines that only follow voxel noise in still water. The
   viewer uses the same 0.75 km/s.
@@ -149,6 +152,7 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 
 | Test | Method | Checked | Tolerance |
 |---|---|---|---|
+| `test_direction_chooses_the_lines_from_each_seed[forward, backward, both]` | known answer | Flow along −x: forward gives one line per seed going −x, backward one going +x, both the two; each starts at its seed; another direction is refused | 1e-8 Å |
 | `test_uniform_flow_gives_a_straight_line_to_the_box_face` | known answer | 50 Å/ps along x: both ways straight, ending within one step of the last voxel centre, speed 5.0 km/s | 1e-6 Å off-line; one step (2.5 Å) at the end |
 | `test_solid_body_rotation_stays_on_its_circle` | known answer | v = Ω × (r − c), ρ = 80 Å: on the circle, in the plane normal to Ω, one turn in 2πρ | 0.5 Å and 1 % in radius; 0.02 rad |
 | `test_linear_field_line_is_the_analytic_parabola` | known answer | v = (u₀, kx, 0) gives y = y₀ + k(x² − x₀²)/2u₀ (trilinear is exact on a linear field) | 0.1 Å |
@@ -169,11 +173,12 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 | `test_seed_order_does_not_change_the_lines` | invariant | Seeds reversed: the same line per seed and direction | 1e-6 Å |
 | `test_lines_match_solve_ivp_on_a_trilinear_interpolant[rotation, linear]` | independent implementation | scipy `solve_ivp` (RK45, rtol 1e-9) in arc length on `RegularGridInterpolator` of the same voxels | 0.1 Å (point to curve) |
 | `test_per_frame_files_are_ordered_by_step_and_checked_for_one_grid`, `test_trajectory_frames_are_read_by_step` | known answer | Both inputs read by MD step whatever the path order; a file on another grid refused; a missing step a `KeyError` | exact |
-| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; a step not in the inputs is refused before any is written; `--seed-band` without `--seed-cap 180` refused; the bubble comes from `output_0.h5` beside the inputs; seeds 1 Å outside the wall (mask occupancy ½ 1 Å back along the ray), on the 45° cap about +x | 1e-4 occupancy |
-| `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, cap seeds (plus 50 around a picked voxel) and lines (0.75 km/s minimum) equal `velocity_lines.py`'s in Å | 1e-3 Å |
+| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; a step not in the inputs is refused before any is written; `--seed-band` without `--seed-cap 180` refused; the bubble comes from `output_0.h5` beside the inputs; seeds 1 Å outside the wall (mask occupancy ½ 1 Å back along the ray), on the 45° cap about +x; forward lines only | 1e-4 occupancy |
+| `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, cap seeds (plus 50 around a picked voxel) and lines (0.75 km/s minimum, forward) equal `velocity_lines.py`'s in Å | 1e-3 Å |
 | `test_pinned_collapse_lines` | regression | The forward ends of five seeds in the synthetic collapse (pyvista 0.49.2, VTK 9.7.2), each on the wall; a change means the field building or tracer settings changed | 0.5 Å |
 | `test_real_frames_are_read_correctly` | known answer on real data | Runs only when `SHOCK_REAL_VOXELS` names 0328's `voxel_output` (skipped in CI). 104 × 60 × 60 at 10 Å, xlo = −1.064 Å; 200 random voxels sit at their centres with their `v_COM` (0 where empty, and empty is exactly NaN `v_COM`); steps ordered; the step-0 bubble is 12,454 voxels at (697.9, 300, 300) Å, R 143.8 Å, measured by hand; a line from a water voxel stays in the box | 1e-6; 5 Å; 10 Å |
 | `test_render_writes_a_png_per_step_asked_at_the_size_asked` | known answer | Off-screen: one PNG per step asked, at the window size; `--save-view` writes a camera and `--view` reads it back; a missing step draws nothing. No pixels compared (they change with VTK) | exact |
+| `test_render_traces_forward_by_default_and_passes_the_direction_on` | known answer | The renderer draws the same lines by default as with `--direction forward`, and more with `both` | exact counts |
 | `test_default_camera_is_the_xz_view_turned_and_raised` | known answer | At (0°, 0°), the x-z view from −y with z up. At (25°, 15°), the view direction has those angles at the same distance, with up normal to it and near +z | 1e-9 |
 | `test_cut_is_the_nan_aware_mean_of_the_voxels_beside_the_plane` | known answer | Density = y index: the cut's mean over 3 layers is 4, 4 with the centre layer empty, NaN when all are | 1e-8 |
 
@@ -201,5 +206,5 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-16 on top of `5ff5094`: `python -m pytest -q -p no:anyio` in `analysis/`: 87 passed, 1 skipped, 2 deselected (41.0 s)
+- Fast: 2026-12-16 on top of `cd99b63`: `python -m pytest -q -p no:anyio` in `analysis/`: 91 passed, 1 skipped, 2 deselected (37.0 s)
 - Slow: none defined

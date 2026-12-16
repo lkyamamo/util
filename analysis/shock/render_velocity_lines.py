@@ -63,7 +63,7 @@ def render_step(fs, step, seeds, centre, args, camera, out_png):
     import pyvista as pv
     frame = fs.by_step(step)
     lines = streamlines(frame_field(fs, frame, parse_box(args.box), args.smooth), seeds, args.max_length,
-                        args.min_speed)
+                        args.min_speed, args.direction)
     cut = cut_plane(fs, frame, args.cut_property, centre[1], args.cut_half_width)
 
     pl = pv.Plotter(off_screen=True, window_size=tuple(args.window_size))
