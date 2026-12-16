@@ -45,7 +45,13 @@ is traced through time.
   - Its centre is the centroid, and its radius R = (3V/4π)^⅓.
   - The seeds sit on the sphere of radius R + `--seed-offset` (default 1 voxel): `--n-seeds` points (default 400) on a
     Fibonacci lattice.
-  - `--seed-band W` keeps only the seeds within W Å of the plane through the axis, as in the figure.
+  - **A cap, by default (the owner's choice):** `--seed-cap θ` keeps the sphere's seeds on the spherical cap within θ
+    of `--cap-axis` (default +x, the side the shock and the jet come from; default θ 45°). All `--n-seeds` are
+    placed on the cap as a Fibonacci lattice: cos of the angle is uniform, Archimedes again. The lines from a cap
+    form a round bundle about the axis, a cylinder into the jet, instead of a sheet. `--seed-cap 180` is the
+    whole sphere, and the viewer uses the same cap.
+  - `--seed-band W` keeps only the seeds within W Å of the plane through the axis. It applies to the whole sphere,
+    so it needs `--seed-cap 180`.
   - Overrides: `--bubble-center x y z` and `--bubble-radius R`.
   - Other seeds: a plane (`--seed-plane x`), or a text file of points.
 - **Streamlines.** `streamlines(field, seeds, max_length)` calls pyvista's `streamlines_from_source`, integrating both
@@ -87,7 +93,7 @@ is traced through time.
 
 - **The cut is coloured by density.** The figure's yellow/cyan/blue reads as piston / shocked water / ambient water;
   `pressure` is one flag away.
-- **Default seeds** on the sphere of the initial bubble.
+- **Default seeds** on a 45° cap of the initial bubble's sphere, facing +x.
 - **It lives in `analysis/shock/`** beside the viewer and its data, not in `visualization/` (OVITO, per atom).
 
 ## Verification
@@ -105,6 +111,10 @@ is traced through time.
   and R are recovered, and the slab is ignored.
 - **Units and placement:** the colour scalar of a 50 Å/ps uniform flow is 5.0 km/s. A seed at a known Å position maps
   to the right voxel for a grid with xlo = −37 Å.
+- **Cap seeds:** every seed is at R and within θ of the axis, and the cap is evenly covered (the mean direction is
+  the axis, and half the seeds lie within the angle that halves the cap's area). θ = 180° is the whole sphere. In
+  a uniform flow along −x, a cap on +x gives straight lines, each at its seed's distance ρ ≤ R sin θ from the
+  axis, so the bundle is a cylinder of radius R sin θ.
 - **Minimum speed:** in vx = 0.1·x Å/ps, a line traced toward smaller x ends at x = 75 Å, where the speed is
   0.75 km/s. A seed slower than the minimum gives no line.
 - **Camera:** at azimuth 0 and elevation 0 it is the x-z view. At (25°, 15°), the direction from the focal point
