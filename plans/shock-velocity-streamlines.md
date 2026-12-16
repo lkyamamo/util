@@ -38,21 +38,24 @@ is traced through time.
   - Empty voxels (NaN) get velocity 0. VTK's streamline filter stops a line where the speed falls below
     `terminal_speed`, so lines end at the bubble wall or the piston gap and never cross them.
   - `smooth=True` first applies the viewer's 7³ NaN-aware mean (`smooth_for_display`, imported, not copied).
-- **Seeds.** The default is a sphere around the bubble as it was at frame 0:
+- **Seeds.** By default they sit on the wall of the bubble as it was at frame 0 (the owner's choice):
   - The cavity at step 0 (the first frame of `trajectory.h5`, or `output_0.h5` beside the per-frame files, or
     `--cavity-frame FILE`) is the largest connected group of empty voxels (`voxel_type` 0) that touches neither x face.
     The gap behind the piston touches one.
   - Its centre is the centroid, and its radius R = (3V/4π)^⅓.
-  - The seeds sit on the sphere of radius R + `--seed-offset` (default 1 voxel): `--n-seeds` points (default 400) on a
-    Fibonacci lattice.
-  - **A cap, by default (the owner's choice):** `--seed-cap θ` keeps the sphere's seeds on the spherical cap within θ
+  - **On the wall:** a ray from the centroid in each of `--n-seeds` directions (default 400, a Fibonacci lattice)
+    stops where the trilinear interpolation of the cavity's mask crosses ½. That is the surface the lines end on.
+    The seed is then moved `--seed-offset` Å (default 1) further out, into the water. The first crossing is taken,
+    so a folded wall gives its innermost layer. The same seeds are used for every frame drawn.
+  - **A cap, by default (the owner's choice):** `--seed-cap θ` spreads the ray directions over the cap within θ
     of `--cap-axis` (default +x, the side the shock and the jet come from; default θ 45°). All `--n-seeds` are
     placed on the cap as a Fibonacci lattice: cos of the angle is uniform, Archimedes again. The lines from a cap
     form a round bundle about the axis, a cylinder into the jet, instead of a sheet. `--seed-cap 180` is the
     whole sphere, and the viewer uses the same cap.
   - `--seed-band W` keeps only the seeds within W Å of the plane through the axis. It applies to the whole sphere,
     so it needs `--seed-cap 180`.
-  - Overrides: `--bubble-center x y z` and `--bubble-radius R`.
+  - Overrides: `--bubble-center x y z` and `--bubble-radius R` put the seeds on that sphere instead, at
+    R + `--seed-offset` Å.
   - Other seeds: a plane (`--seed-plane x`), or a text file of points.
 - **Streamlines.** `streamlines(field, seeds, max_length)` calls pyvista's `streamlines_from_source`, integrating both
   ways from each seed with RK4-5. The step is at most a quarter voxel and the length at most `--max-length` (default
@@ -115,6 +118,12 @@ is traced through time.
   the axis, and half the seeds lie within the angle that halves the cap's area). θ = 180° is the whole sphere. In
   a uniform flow along −x, a cap on +x gives straight lines, each at its seed's distance ρ ≤ R sin θ from the
   axis, so the bundle is a cylinder of radius R sin θ.
+- **Wall seeds:**
+  - A spherical cavity of radius 50 Å, centred on a voxel centre: the ray along +x leaves it midway between the
+    last empty centre (+40 Å) and the first water centre (+50 Å), at +45 Å, plus the offset.
+  - Every ray stops at a point where the mask's independent trilinear interpolation is ½.
+  - The piston gap is not a wall, and a centre outside its cavity is refused.
+  - On a cubic cavity, the ray along +x stops on the face.
 - **Minimum speed:** in vx = 0.1·x Å/ps, a line traced toward smaller x ends at x = 75 Å, where the speed is
   0.75 km/s. A seed slower than the minimum gives no line.
 - **Camera:** at azimuth 0 and elevation 0 it is the x-z view. At (25°, 15°), the direction from the focal point
