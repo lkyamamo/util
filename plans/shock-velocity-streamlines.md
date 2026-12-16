@@ -51,6 +51,9 @@ is traced through time.
 - **Streamlines.** `streamlines(field, seeds, max_length)` calls pyvista's `streamlines_from_source`, integrating both
   ways from each seed with RK4-5. The step is at most a quarter voxel and the length at most `--max-length` (default
   the box diagonal). Speed is stored on the line points in km/s (1 Å/ps = 0.1 km/s).
+- **Minimum speed.** A line ends where its speed falls below `--min-speed`, cut at the interpolated crossing as at the
+  wall. The default is 0.75 km/s, the owner's choice, to drop the lines that only follow voxel noise in still water. A
+  seed slower than that gives no line. The viewer uses the same value.
 - **CLI.** `velocity_lines.py trajectory.h5 --steps 20000,30000,40000 --out lines/` writes one `.vtp` per frame, which
   ParaView or OVITO can also open.
 
@@ -62,6 +65,8 @@ is traced through time.
 - **Text:** the time in ps (`timestep` × `--timestep-size`, as in `plot_trajectory.py`), the colour bars, and
   `--label TEXT` if given.
 - **Output:** one PNG per step in `--steps`. `--view` takes a stored camera, so the frames of a series match.
+- **The default camera is at an angle:** it starts at the view facing the x-z plane from −y, then turns by `--azimuth`
+  about z (default 25°) and is raised by `--elevation` (default 15°), so the cut and the 3D lines both read.
 
 ### 3. Viewer
 
@@ -100,6 +105,10 @@ is traced through time.
   and R are recovered, and the slab is ignored.
 - **Units and placement:** the colour scalar of a 50 Å/ps uniform flow is 5.0 km/s. A seed at a known Å position maps
   to the right voxel for a grid with xlo = −37 Å.
+- **Minimum speed:** in vx = 0.1·x Å/ps, a line traced toward smaller x ends at x = 75 Å, where the speed is
+  0.75 km/s. A seed slower than the minimum gives no line.
+- **Camera:** at azimuth 0 and elevation 0 it is the x-z view. At (25°, 15°), the direction from the focal point
+  has those angles.
 
 ### Invariants
 
