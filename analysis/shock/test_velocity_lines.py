@@ -211,6 +211,36 @@ def test_seed_positions_in_angstrom_map_to_the_right_voxel(tmp_path):
     assert lines['speed_kms'][0] == pytest.approx(0.01 * (11.3 + 100.0), rel=1e-5)
 
 
+@pytest.mark.parametrize('axis', [(1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, -2.0, 0.5)])
+def test_cap_seeds_cover_the_cap_evenly(axis):
+    c, R, theta, n = np.array([10.0, 20.0, 30.0]), 50.0, 40.0, 2000
+    s = vl.cap_seeds(c, R, n, theta, axis)
+    a = np.asarray(axis) / np.linalg.norm(axis)
+    d = (s - c) / R
+    assert len(s) == n and np.allclose(np.linalg.norm(s - c, axis=1), R)
+    ang = np.degrees(np.arccos(np.clip(d @ a, -1, 1)))
+    assert ang.max() <= theta + 1e-9
+    mean = d.mean(axis=0)
+    assert np.degrees(np.arccos(mean @ a / np.linalg.norm(mean))) < 0.5    # centred on the axis
+    half = np.degrees(np.arccos(1 - (1 - np.cos(np.radians(theta))) / 2))  # halves the cap's area
+    assert abs((ang <= half).mean() - 0.5) < 0.01                          # even in area
+    whole = vl.cap_seeds(c, R, n, 180.0, axis)                             # 180° is the whole sphere
+    assert np.abs(whole.mean(axis=0) - c).max() < 0.5 and ((whole - c) @ a).min() < -R + 0.5
+
+
+def test_cap_in_a_uniform_flow_gives_a_cylinder():
+    lo, shape = np.zeros(3), (30, 20, 20)
+    c, R, theta = np.array([120.0, 100.0, 100.0]), 40.0, 45.0
+    v = np.zeros(shape + (3,))
+    v[..., 0] = -30.0
+    seeds = vl.cap_seeds(c, R, 60, theta)
+    rho_seed = np.hypot(seeds[:, 1] - c[1], seeds[:, 2] - c[2])
+    assert rho_seed.max() <= R * np.sin(np.radians(theta)) + 1e-9
+    for sid, _, pts in vl.line_points(vl.streamlines(field(v, water(shape), lo), seeds)):
+        rho = np.hypot(pts[:, 1] - c[1], pts[:, 2] - c[2])
+        assert np.allclose(rho, rho_seed[sid], atol=1e-6)                  # straight, parallel to the axis
+
+
 def test_lines_end_at_the_minimum_speed():
     # vx = 0.1 x Å/ps along x: the speed is linear along the line, so a line traced toward smaller x reaches
     # 0.75 km/s (7.5 Å/ps) at exactly x = 75 Å; forward it speeds up and runs to the end of the grid
@@ -346,12 +376,18 @@ def test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them(tmp_pa
     import pyvista as pv
     lines = pv.read(out / 'velocity_lines_200.vtp')
     seeds = lines.points[[ids[0] for ids in vl._cells(lines)]]
+    with pytest.raises(AssertionError, match='--seed-cap 180'):                  # the band is whole-sphere only
+        run_script(VL_PATH, frames / 'output_100.h5', '--steps', '100', '--seed-band', '20', '--out', tmp_path / 'b')
+    run_script(VL_PATH, frames / 'output_100.h5', '--steps', '100', '--seed-band', '20', '--seed-cap', '180',
+               '--n-seeds', '20', '--out', tmp_path / 'b')
     with pytest.raises(AssertionError, match='steps not in the inputs: 150'):    # refused before any work
         run_script(VL_PATH, frames / 'output_100.h5', '--steps', '100,150', '--out', tmp_path / 'none')
     assert not (tmp_path / 'none').exists() or not any((tmp_path / 'none').iterdir())
     centre, radius, _ = vl.find_cavity(vt, lo, VS)                           # the voxelised R, 60.16 Å
     assert np.abs(centre - c).max() <= VS / 2
     assert np.allclose(np.linalg.norm(seeds - centre, axis=1), radius + VS, atol=1e-3)   # + 1 voxel
+    cos_to_x = (seeds[:, 0] - centre[0]) / np.linalg.norm(seeds - centre, axis=1)   # on the default cap,
+    assert np.degrees(np.arccos(cos_to_x)).max() <= vl.DEFAULT_CAP_DEG + 1e-3        # 45° about +x
 
 
 # ----------------------------------------------------------------------------------------------- viewer

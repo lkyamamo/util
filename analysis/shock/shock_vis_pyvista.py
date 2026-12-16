@@ -225,12 +225,12 @@ class VoxelGrid:
         return r / self.voxel_size_real * VOXEL_SIZE
 
     def streamline_seeds(self, picked=None):
-        """Seeds in display units: a sphere one voxel outside the frame-0 bubble, and a small sphere around a
-        picked voxel (ix, iy, iz)."""
+        """Seeds in display units: the default cap (velocity_lines.cap_seeds) of the sphere one voxel outside the
+        frame-0 bubble, and a small sphere around a picked voxel (ix, iy, iz)."""
         parts = []
         if self.cavity is not None:
             centre, radius = self.cavity
-            s = velocity_lines.sphere_seeds(centre, radius + self.voxel_size_real, STREAMLINE_SEEDS)
+            s = velocity_lines.cap_seeds(centre, radius + self.voxel_size_real, STREAMLINE_SEEDS)
             parts.append(np.column_stack(self.angstrom_to_display(s[:, 0], s[:, 1], s[:, 2])))
         if picked is not None:
             centre = (np.asarray(picked, dtype=np.float64) + 0.5) * VOXEL_SIZE

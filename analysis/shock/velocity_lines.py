@@ -10,7 +10,8 @@ Field: v_COM at the voxel centres, trilinear between them (VTK's streamline trac
 quarter voxel). An empty voxel (voxel_type 0) has velocity 0, and each line is cut where the interpolated water
 occupancy falls below 1/2, so lines end on the bubble wall or the piston gap and never cross them.
 
-Seeds (default): a Fibonacci lattice on the sphere of radius R + --seed-offset around the bubble at step 0, the
+Seeds (default): a Fibonacci lattice on the cap within --seed-cap (45°) of --cap-axis (+x, upstream) of the
+sphere of radius R + --seed-offset around the bubble at step 0, so the lines form a round bundle. The bubble is the
 largest connected group of empty voxels that touches neither x face (the gap behind the piston touches one).
 y and z are not treated as periodic. Speeds are stored in km/s (1 Å/ps = 0.1 km/s). A line also ends where it
 is slower than --min-speed (default 0.75 km/s), and a seed slower than that gives none.
@@ -30,6 +31,8 @@ MAX_STEP_VOXELS = 0.25          # largest integration step, in voxels
 DEFAULT_MIN_SPEED_KMS = 0.75    # lines end below this speed (the scripts' and the viewer's default)
 WATER_CUTOFF = 0.5              # lines end where the interpolated occupancy falls below this
 GOLDEN_ANGLE = np.pi * (3.0 - np.sqrt(5.0))
+DEFAULT_CAP_DEG = 45.0          # seeds on the cap within this angle of the cap axis
+DEFAULT_CAP_AXIS = (1.0, 0.0, 0.0)   # +x: the side the shock and the jet come from
 
 
 # ----------------------------------------------------------------------------------------------- frames
@@ -188,6 +191,22 @@ def sphere_seeds(centre, radius, n, half_band=None):
     return pts + np.asarray(centre, dtype=np.float64)
 
 
+def cap_seeds(centre, radius, n, half_angle_deg=DEFAULT_CAP_DEG, axis=DEFAULT_CAP_AXIS):
+    """n points on a Fibonacci lattice on the spherical cap within half_angle_deg of axis. The cosine of the
+    angle to the axis is uniform (a uniform area, Archimedes); 180° is the whole sphere."""
+    a = np.asarray(axis, dtype=np.float64)
+    a /= np.linalg.norm(a)
+    e1 = np.cross(a, [0.0, 0.0, 1.0] if abs(a[2]) < 0.9 else [1.0, 0.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(a, e1)
+    i = np.arange(n)
+    cos_t = 1.0 - (i + 0.5) * (1.0 - np.cos(np.radians(half_angle_deg))) / n
+    sin_t = np.sqrt(np.maximum(1.0 - cos_t ** 2, 0.0))
+    phi = i * GOLDEN_ANGLE
+    d = (cos_t[:, None] * a + (sin_t * np.cos(phi))[:, None] * e1 + (sin_t * np.sin(phi))[:, None] * e2)
+    return np.asarray(centre, dtype=np.float64) + radius * d
+
+
 def plane_seeds(fs, x, n, box=None):
     """About n seeds on a square lattice in the plane at x, over the box's (or grid's) y and z centres."""
     sl = box_slices(fs, box)
@@ -298,7 +317,12 @@ def add_common_arguments(p):
     s = p.add_argument_group('seeds (default: a sphere around the bubble at step 0)')
     s.add_argument('--n-seeds', type=int, default=400)
     s.add_argument('--seed-offset', type=float, default=1.0, help="voxels outside the bubble radius")
-    s.add_argument('--seed-band', type=float, help="keep seeds within this many Å of the plane y = centre")
+    s.add_argument('--seed-cap', type=float, default=DEFAULT_CAP_DEG, metavar='DEG',
+                   help=f"seed the cap within this angle of --cap-axis (default {DEFAULT_CAP_DEG:g}; 180 = whole sphere)")
+    s.add_argument('--cap-axis', nargs=3, type=float, default=list(DEFAULT_CAP_AXIS), metavar=('X', 'Y', 'Z'),
+                   help="direction of the cap's centre from the bubble's (default +x, upstream)")
+    s.add_argument('--seed-band', type=float,
+                   help="whole sphere only (--seed-cap 180): keep seeds within this many Å of the plane y = centre")
     s.add_argument('--bubble-center', nargs=3, type=float, metavar=('X', 'Y', 'Z'), help="Å; skips detection")
     s.add_argument('--bubble-radius', type=float, help="Å; skips detection")
     s.add_argument('--cavity-frame', help="h5 file whose cavity is the bubble (default the step-0 frame)")
@@ -343,7 +367,12 @@ def seeds_from_args(fs, args):
     if args.seed_plane is not None:
         return plane_seeds(fs, args.seed_plane, args.n_seeds, parse_box(args.box))
     centre, radius = bubble(fs, args)
-    return sphere_seeds(centre, radius + args.seed_offset * fs.voxel_size, args.n_seeds, args.seed_band)
+    r = radius + args.seed_offset * fs.voxel_size
+    if args.seed_band is not None:
+        if args.seed_cap < 180.0:
+            raise SystemExit("--seed-band is for the whole sphere: add --seed-cap 180")
+        return sphere_seeds(centre, r, args.n_seeds, args.seed_band)
+    return cap_seeds(centre, r, args.n_seeds, args.seed_cap, args.cap_axis)
 
 
 def main(argv=None):
