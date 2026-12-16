@@ -329,6 +329,9 @@ def test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them(tmp_pa
     import pyvista as pv
     lines = pv.read(out / 'velocity_lines_200.vtp')
     seeds = lines.points[[ids[0] for ids in vl._cells(lines)]]
+    with pytest.raises(AssertionError, match='steps not in the inputs: 150'):    # refused before any work
+        run_script(VL_PATH, frames / 'output_100.h5', '--steps', '100,150', '--out', tmp_path / 'none')
+    assert not (tmp_path / 'none').exists() or not any((tmp_path / 'none').iterdir())
     centre, radius, _ = vl.find_cavity(vt, lo, VS)                           # the voxelised R, 60.16 Å
     assert np.abs(centre - c).max() <= VS / 2
     assert np.allclose(np.linalg.norm(seeds - centre, axis=1), radius + VS, atol=1e-3)   # + 1 voxel

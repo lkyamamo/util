@@ -56,6 +56,12 @@ def test_render_writes_a_png_per_step_asked_at_the_size_asked(tmp_path, frames):
                '--window-size', '200', '150', '--out', again, '--view', view)
     assert png_size(again / 'velocity_lines_0.png') == (200, 150)
 
+    none = tmp_path / 'none'                                                  # a missing step: nothing drawn
+    with pytest.raises(AssertionError, match='steps not in the inputs: 150'):
+        run_script(RENDER, folder / 'output_0.h5', folder / 'output_100.h5', '--steps', '0,150',
+                   '--timestep-size', '0.00025', '--out', none)
+    assert not any(none.iterdir())
+
 
 def test_cut_is_the_nan_aware_mean_of_the_voxels_beside_the_plane(tmp_path):
     lo, shape = np.zeros(3), (6, 9, 5)

@@ -112,6 +112,7 @@ def main(argv=None):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     with FrameSet(args.inputs) as fs:
+        fs.require_steps(args.steps)
         seeds = seeds_from_args(fs, args)
         if args.bubble_center is not None:
             centre = np.asarray(args.bubble_center, dtype=float)

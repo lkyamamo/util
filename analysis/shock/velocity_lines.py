@@ -84,6 +84,13 @@ class FrameSet:
                 return f
         raise KeyError(f"step {step} is not in the inputs (have {self.steps[0]}..{self.steps[-1]})")
 
+    def require_steps(self, steps):
+        """Stop, before any work, if a step asked for is not in the inputs."""
+        missing = [s for s in steps if s not in set(self.steps)]
+        if missing:
+            raise SystemExit(f"steps not in the inputs: {', '.join(map(str, missing))} "
+                             f"(the inputs have {len(self.steps)} frames, steps {self.steps[0]}..{self.steps[-1]})")
+
     def centres(self, axis):
         """Voxel centres along an axis, Å."""
         return self.lo[axis] + (np.arange(self.shape[axis]) + 0.5) * self.voxel_size
@@ -337,6 +344,7 @@ def main(argv=None):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     with FrameSet(args.inputs) as fs:
+        fs.require_steps(args.steps)
         seeds = seeds_from_args(fs, args)
         for step in args.steps:
             field = frame_field(fs, fs.by_step(step), parse_box(args.box), args.smooth)

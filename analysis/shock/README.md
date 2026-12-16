@@ -153,11 +153,11 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 | `test_seed_order_does_not_change_the_lines` | invariant | Seeds reversed: the same line per seed and direction | 1e-6 Å |
 | `test_lines_match_solve_ivp_on_a_trilinear_interpolant[rotation, linear]` | independent implementation | scipy `solve_ivp` (RK45, rtol 1e-9) in arc length on `RegularGridInterpolator` of the same voxels | 0.1 Å (point to curve) |
 | `test_per_frame_files_are_ordered_by_step_and_checked_for_one_grid`, `test_trajectory_frames_are_read_by_step` | known answer | Both inputs read by MD step whatever the path order; a file on another grid refused; a missing step a `KeyError` | exact |
-| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; the bubble comes from `output_0.h5` beside the inputs; seeds at R + 1 voxel | 1e-3 Å |
+| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; a step not in the inputs is refused before any is written; the bubble comes from `output_0.h5` beside the inputs; seeds at R + 1 voxel | 1e-3 Å |
 | `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, seeds (plus 50 around a picked voxel) and lines equal `velocity_lines.py`'s in Å | 1e-3 Å |
 | `test_pinned_collapse_lines` | regression | The forward ends of five seeds in the synthetic collapse (pyvista 0.49.2, VTK 9.7.2), each on the wall; a change means the field building or tracer settings changed | 0.5 Å |
 | `test_real_frames_are_read_correctly` | known answer on real data | Runs only when `SHOCK_REAL_VOXELS` names 0328's `voxel_output` (skipped in CI). 104 × 60 × 60 at 10 Å, xlo = −1.064 Å; 200 random voxels sit at their centres with their `v_COM` (0 where empty, and empty is exactly NaN `v_COM`); steps ordered; the step-0 bubble is 12,454 voxels at (697.9, 300, 300) Å, R 143.8 Å, measured by hand; a line from a water voxel stays in the box | 1e-6; 5 Å; 10 Å |
-| `test_render_writes_a_png_per_step_asked_at_the_size_asked` | known answer | Off-screen: one PNG per step asked, at the window size; `--save-view` writes a camera and `--view` reads it back. No pixels compared (they change with VTK) | exact |
+| `test_render_writes_a_png_per_step_asked_at_the_size_asked` | known answer | Off-screen: one PNG per step asked, at the window size; `--save-view` writes a camera and `--view` reads it back; a missing step draws nothing. No pixels compared (they change with VTK) | exact |
 | `test_cut_is_the_nan_aware_mean_of_the_voxels_beside_the_plane` | known answer | Density = y index: the cut's mean over 3 layers is 4, 4 with the centre layer empty, NaN when all are | 1e-8 |
 
 - **Mutation check** (done once, by hand):
@@ -184,5 +184,5 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-16 on top of `2ebf913`: `python -m pytest -q -p no:anyio` in `analysis/`: 78 passed, 1 skipped, 2 deselected (38.8 s)
+- Fast: 2026-12-16 on top of `b4007dc`: `python -m pytest -q -p no:anyio` in `analysis/`: 78 passed, 1 skipped, 2 deselected (32.9 s)
 - Slow: none defined
