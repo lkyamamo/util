@@ -60,6 +60,9 @@ is traced through time.
 - **Streamlines.** `streamlines(field, seeds, max_length)` calls pyvista's `streamlines_from_source`, integrating both
   ways from each seed with RK4-5. The step is at most a quarter voxel and the length at most `--max-length` (default
   the box diagonal). Speed is stored on the line points in km/s (1 Å/ps = 0.1 km/s).
+- **Direction.** Lines are traced forward from each seed, with the flow, by default (the owner's choice), so they
+  start on the bubble surface. Traced backward, they would run upstream to the mirror wall. `--direction` takes
+  `forward`, `backward` or `both`, and the viewer traces forward.
 - **Minimum speed.** A line ends where its speed falls below `--min-speed`, cut at the interpolated crossing as at the
   wall. The default is 0.75 km/s, the owner's choice, to drop the lines that only follow voxel noise in still water. A
   seed slower than that gives no line. The viewer uses the same value.
@@ -124,6 +127,8 @@ is traced through time.
   - Every ray stops at a point where the mask's independent trilinear interpolation is ½.
   - The piston gap is not a wall, and a centre outside its cavity is refused.
   - On a cubic cavity, the ray along +x stops on the face.
+- **Direction:** in a uniform flow, forward gives one line per seed, starting at the seed and going along v;
+  backward gives one going against v; both gives the two.
 - **Minimum speed:** in vx = 0.1·x Å/ps, a line traced toward smaller x ends at x = 75 Å, where the speed is
   0.75 km/s. A seed slower than the minimum gives no line.
 - **Camera:** at azimuth 0 and elevation 0 it is the x-z view. At (25°, 15°), the direction from the focal point
