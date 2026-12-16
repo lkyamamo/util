@@ -241,6 +241,58 @@ def test_cap_in_a_uniform_flow_gives_a_cylinder():
         assert np.allclose(rho, rho_seed[sid], atol=1e-6)                  # straight, parallel to the axis
 
 
+def mask_occupancy(mask, lo):
+    """An independent trilinear interpolant of a voxel mask at the voxel centres (0 outside the grid)."""
+    return RegularGridInterpolator([centres(lo[a], mask.shape[a]) for a in range(3)], mask.astype(float),
+                                   bounds_error=False, fill_value=0.0)
+
+
+def sphere_cavity(lo=(0.0, 0.0, 0.0), shape=(30, 30, 30), c=(155.0, 155.0, 155.0), R=50.0):
+    lo = np.asarray(lo, dtype=float)
+    vt = np.where(np.linalg.norm(grid_points(lo, shape) - np.asarray(c), axis=-1) < R, 0, 1).astype(np.uint8)
+    return vt, lo, np.asarray(c)
+
+
+def test_wall_seeds_on_a_spherical_cavity():
+    vt, lo, c = sphere_cavity()                                              # c is a voxel centre
+    mask = vl.cavity_mask(vt)
+    on_x = vl.surface_points(mask, lo, VS, c, [[1.0, 0.0, 0.0]])[0]
+    assert np.allclose(on_x, c + [45.0, 0, 0], atol=1e-6)                    # between +40 (empty) and +50 (water)
+    assert np.allclose(vl.surface_points(mask, lo, VS, c, [[1.0, 0, 0]], offset=1.0)[0], c + [46.0, 0, 0])
+    dirs = vl.cap_seeds(np.zeros(3), 1.0, 300, 180.0)
+    wall = vl.surface_points(mask, lo, VS, c, dirs)
+    assert np.allclose(mask_occupancy(mask, lo)(wall), 0.5, atol=1e-6)      # on the 1/2 surface everywhere
+    r = np.linalg.norm(wall - c, axis=1)
+    half_diag = VS * np.sqrt(3) / 2                                         # a voxelised sphere: within half
+    assert np.abs(r - 50.0).max() <= half_diag                               # a voxel diagonal of R
+    seeds = vl.step0_surface_seeds(vt, lo, VS, 200, offset=1.0)              # the default cap, 1 Å out
+    to_x = np.degrees(np.arccos((seeds[:, 0] - c[0]) / np.linalg.norm(seeds - c, axis=1)))
+    assert to_x.max() <= vl.DEFAULT_CAP_DEG + 1e-6
+    v = np.zeros(vt.shape + (3,))
+    v[..., 0] = -30.0
+    assert len(one_way(vl.streamlines(field(v, vt, lo), seeds), -1)) == 200  # each starts in water: a line
+
+
+def test_wall_seeds_on_a_cubic_cavity_meet_the_face_and_round_the_edge():
+    lo, shape = np.zeros(3), (30, 30, 30)
+    vt = np.ones(shape, dtype=np.uint8)
+    vt[10:20, 10:20, 10:20] = 0                                              # centres 105..195 Å
+    c = np.array([150.0, 150.0, 150.0])
+    pts = vl.surface_points(vl.cavity_mask(vt), lo, VS, c, [[1.0, 0, 0], [1.0, 1.0, 0]])
+    assert np.allclose(pts[0], [200.0, 150.0, 150.0], atol=1e-6)             # the face, midway 195 → 205
+    edge = 195.0 + 10.0 * (1.0 - np.sqrt(0.5))                               # (1 − f)² = 1/2 on the diagonal
+    assert np.allclose(pts[1], [edge, edge, 150.0], atol=1e-6)
+
+
+def test_wall_seeds_ignore_the_piston_gap_and_need_the_centre_inside():
+    vt, lo, c = sphere_cavity()
+    gapped = vt.copy()
+    gapped[-4:] = 0                                                          # empty slab at the top x face
+    assert np.allclose(vl.step0_surface_seeds(gapped, lo, VS, 50), vl.step0_surface_seeds(vt, lo, VS, 50))
+    with pytest.raises(ValueError, match='not inside'):
+        vl.surface_points(vl.cavity_mask(vt), lo, VS, c + [80.0, 0, 0], [[1.0, 0, 0]])
+
+
 def test_lines_end_at_the_minimum_speed():
     # vx = 0.1 x Å/ps along x: the speed is linear along the line, so a line traced toward smaller x reaches
     # 0.75 km/s (7.5 Å/ps) at exactly x = 75 Å; forward it speeds up and runs to the end of the grid
@@ -385,7 +437,8 @@ def test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them(tmp_pa
     assert not (tmp_path / 'none').exists() or not any((tmp_path / 'none').iterdir())
     centre, radius, _ = vl.find_cavity(vt, lo, VS)                           # the voxelised R, 60.16 Å
     assert np.abs(centre - c).max() <= VS / 2
-    assert np.allclose(np.linalg.norm(seeds - centre, axis=1), radius + VS, atol=1e-3)   # + 1 voxel
+    d = (seeds - centre) / np.linalg.norm(seeds - centre, axis=1, keepdims=True)    # 1 Å outside the wall:
+    assert np.allclose(mask_occupancy(vl.cavity_mask(vt), lo)(seeds - d), 0.5, atol=1e-4)
     cos_to_x = (seeds[:, 0] - centre[0]) / np.linalg.norm(seeds - centre, axis=1)   # on the default cap,
     assert np.degrees(np.arccos(cos_to_x)).max() <= vl.DEFAULT_CAP_DEG + 1e-3        # 45° about +x
 

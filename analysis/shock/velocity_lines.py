@@ -10,8 +10,9 @@ Field: v_COM at the voxel centres, trilinear between them (VTK's streamline trac
 quarter voxel). An empty voxel (voxel_type 0) has velocity 0, and each line is cut where the interpolated water
 occupancy falls below 1/2, so lines end on the bubble wall or the piston gap and never cross them.
 
-Seeds (default): a Fibonacci lattice on the cap within --seed-cap (45°) of --cap-axis (+x, upstream) of the
-sphere of radius R + --seed-offset around the bubble at step 0, so the lines form a round bundle. The bubble is the
+Seeds (default): on the wall of the bubble at step 0, --seed-offset (1 Å) outside it, where rays from its centre
+in directions spread evenly over the cap within --seed-cap (45°) of --cap-axis (+x, upstream) leave it, so the
+lines form a round bundle. The wall is where the mask's trilinear interpolation crosses 1/2. The bubble is the
 largest connected group of empty voxels that touches neither x face (the gap behind the piston touches one).
 y and z are not treated as periodic. Speeds are stored in km/s (1 Å/ps = 0.1 km/s). A line also ends where it
 is slower than --min-speed (default 0.75 km/s), and a seed slower than that gives none.
@@ -162,8 +163,9 @@ def frame_field(fs, frame, box=None, smooth=False):
 
 # ------------------------------------------------------------------------------------------------ seeds
 
-def find_cavity(voxel_type, lo, voxel_size):
-    """(centre Å, radius Å, count) of the largest connected group of empty voxels touching neither x face."""
+def cavity_mask(voxel_type):
+    """Boolean mask of the largest connected group of empty voxels touching neither x face (the bubble; the gap
+    behind the piston touches one)."""
     labels, n = ndimage.label(np.asarray(voxel_type) == 0)
     if n == 0:
         raise ValueError("no empty voxels: no cavity")
@@ -172,8 +174,14 @@ def find_cavity(voxel_type, lo, voxel_size):
     candidates = [(s, i + 1) for i, s in enumerate(sizes) if (i + 1) not in touching]
     if not candidates:
         raise ValueError("every empty region touches an x face: no cavity")
-    count, label = max(candidates)
-    idx = np.argwhere(labels == label)
+    return labels == max(candidates)[1]
+
+
+def find_cavity(voxel_type, lo, voxel_size):
+    """(centre Å, radius Å, count) of the bubble (cavity_mask): its centroid, and R = (3V/4π)^(1/3)."""
+    mask = cavity_mask(voxel_type)
+    count = int(mask.sum())
+    idx = np.argwhere(mask)
     centre = np.asarray(lo) + (idx.mean(axis=0) + 0.5) * voxel_size
     radius = (3.0 * count / (4.0 * np.pi)) ** (1.0 / 3.0) * voxel_size
     return centre, radius, int(count)
@@ -205,6 +213,35 @@ def cap_seeds(centre, radius, n, half_angle_deg=DEFAULT_CAP_DEG, axis=DEFAULT_CA
     phi = i * GOLDEN_ANGLE
     d = (cos_t[:, None] * a + (sin_t * np.cos(phi))[:, None] * e1 + (sin_t * np.sin(phi))[:, None] * e2)
     return np.asarray(centre, dtype=np.float64) + radius * d
+
+
+def surface_points(mask, lo, voxel_size, centre, directions, offset=0.0):
+    """Where a ray from centre along each direction first leaves the cavity: the point where the trilinear
+    interpolation of the mask (1 in the cavity, 0 out) crosses 1/2, which is where the lines end on the wall
+    (velocity_lines.streamlines), moved offset Å further out along the ray. The first crossing is taken, so a
+    folded wall gives its innermost layer. Raises if the centre is not in the cavity."""
+    from scipy.interpolate import RegularGridInterpolator
+    mask = np.asarray(mask, dtype=np.float64)
+    axes = [lo[a] + (np.arange(mask.shape[a]) + 0.5) * voxel_size for a in range(3)]
+    occ = RegularGridInterpolator(axes, mask, bounds_error=False, fill_value=0.0)
+    centre = np.asarray(centre, dtype=np.float64)
+    d = np.atleast_2d(np.asarray(directions, dtype=np.float64))
+    d = d / np.linalg.norm(d, axis=1, keepdims=True)
+    if occ(centre[None])[0] <= 0.5:
+        raise ValueError("the cavity's centre is not inside it: rays from it cannot find its wall")
+    dt = 0.1 * voxel_size
+    t = np.arange(0.0, np.linalg.norm(np.array(mask.shape) * voxel_size) + dt, dt)
+    vals = occ(centre + t[None, :, None] * d[:, None, :]).reshape(len(d), len(t))
+    out = vals <= 0.5
+    if not out.any(axis=1).all():
+        raise ValueError("a ray never leaves the cavity")
+    k = out.argmax(axis=1)                           # first sample outside; bisect between it and the one before
+    a, b = t[k - 1], t[k]
+    for _ in range(40):
+        m = 0.5 * (a + b)
+        inside = occ(centre + m[:, None] * d) > 0.5
+        a, b = np.where(inside, m, a), np.where(inside, b, m)
+    return centre + (0.5 * (a + b) + offset)[:, None] * d
 
 
 def plane_seeds(fs, x, n, box=None):
@@ -316,7 +353,8 @@ def add_common_arguments(p):
                    help=f"km/s: a line ends where it is slower (default {DEFAULT_MIN_SPEED_KMS}; 0 for none)")
     s = p.add_argument_group('seeds (default: a sphere around the bubble at step 0)')
     s.add_argument('--n-seeds', type=int, default=400)
-    s.add_argument('--seed-offset', type=float, default=1.0, help="voxels outside the bubble radius")
+    s.add_argument('--seed-offset', type=float, default=1.0,
+                   help="Å outside the step-0 bubble's wall, along the ray from its centre (default 1)")
     s.add_argument('--seed-cap', type=float, default=DEFAULT_CAP_DEG, metavar='DEG',
                    help=f"seed the cap within this angle of --cap-axis (default {DEFAULT_CAP_DEG:g}; 180 = whole sphere)")
     s.add_argument('--cap-axis', nargs=3, type=float, default=list(DEFAULT_CAP_AXIS), metavar=('X', 'Y', 'Z'),
@@ -344,18 +382,20 @@ def cavity_frame_path(fs, args):
                      "--bubble-radius, or --seed-plane / --seed-file")
 
 
+def step0_voxel_type(fs, args):
+    path = cavity_frame_path(fs, args)
+    if path is None:
+        return fs.by_step(0).read('voxel_type')
+    with FrameSet([path]) as cf:
+        return cf.frames[0].read('voxel_type')
+
+
 def bubble(fs, args):
     """(centre Å, radius Å) of the bubble, from the flags or detected at step 0."""
     centre = None if args.bubble_center is None else np.asarray(args.bubble_center, dtype=float)
     radius = args.bubble_radius
     if centre is None or radius is None:
-        path = cavity_frame_path(fs, args)
-        if path is None:
-            vt = fs.by_step(0).read('voxel_type')
-        else:
-            with FrameSet([path]) as cf:
-                vt = cf.frames[0].read('voxel_type')
-        c, r, _ = find_cavity(vt, fs.lo, fs.voxel_size)
+        c, r, _ = find_cavity(step0_voxel_type(fs, args), fs.lo, fs.voxel_size)
         centre = c if centre is None else centre
         radius = r if radius is None else radius
     return centre, float(radius)
@@ -366,13 +406,30 @@ def seeds_from_args(fs, args):
         return np.atleast_2d(np.loadtxt(args.seed_file, dtype=float))[:, :3]
     if args.seed_plane is not None:
         return plane_seeds(fs, args.seed_plane, args.n_seeds, parse_box(args.box))
-    centre, radius = bubble(fs, args)
-    r = radius + args.seed_offset * fs.voxel_size
-    if args.seed_band is not None:
-        if args.seed_cap < 180.0:
-            raise SystemExit("--seed-band is for the whole sphere: add --seed-cap 180")
-        return sphere_seeds(centre, r, args.n_seeds, args.seed_band)
-    return cap_seeds(centre, r, args.n_seeds, args.seed_cap, args.cap_axis)
+    if args.seed_band is not None and args.seed_cap < 180.0:
+        raise SystemExit("--seed-band is for the whole sphere: add --seed-cap 180")
+    if args.bubble_center is not None or args.bubble_radius is not None:     # a sphere given by hand
+        centre, radius = bubble(fs, args)
+        r = radius + args.seed_offset
+        if args.seed_band is not None:
+            return sphere_seeds(centre, r, args.n_seeds, args.seed_band)
+        return cap_seeds(centre, r, args.n_seeds, args.seed_cap, args.cap_axis)
+    return step0_surface_seeds(step0_voxel_type(fs, args), fs.lo, fs.voxel_size, args.n_seeds, args.seed_cap,
+                               args.cap_axis, args.seed_offset, args.seed_band)
+
+
+def step0_surface_seeds(voxel_type, lo, voxel_size, n, cap_deg=DEFAULT_CAP_DEG, axis=DEFAULT_CAP_AXIS,
+                        offset=1.0, half_band=None):
+    """Seeds on the wall of the step-0 bubble: rays from its centroid in n directions spread evenly over the cap
+    (or, with half_band Å, over the band of the sphere of its radius R about the plane y = centre), each stopped
+    offset Å outside the wall (surface_points)."""
+    mask = cavity_mask(voxel_type)
+    centre, radius, _ = find_cavity(voxel_type, lo, voxel_size)
+    if half_band is not None:
+        directions = sphere_seeds(np.zeros(3), radius, n, half_band)
+    else:
+        directions = cap_seeds(np.zeros(3), 1.0, n, cap_deg, axis)
+    return surface_points(mask, lo, voxel_size, centre, directions, offset)
 
 
 def main(argv=None):

@@ -178,13 +178,15 @@ class VoxelGrid:
         self.zlo = float(h5.attrs.get('zlo', 0.0))
         self.voxel_size_real = float(h5.attrs.get('voxel_size', 10.0))
 
-        # the bubble at frame 0 (Å), where the streamline seeds go; None if there is no cavity
+        # the bubble at frame 0 (Å), and the streamline seeds on its wall (Å); None if there is no cavity
         try:
-            centre, radius, _ = velocity_lines.find_cavity(
-                np.asarray(h5['voxel_type'][0]), (self.xlo, self.ylo, self.zlo), self.voxel_size_real)
+            vt0 = np.asarray(h5['voxel_type'][0])
+            lo = (self.xlo, self.ylo, self.zlo)
+            centre, radius, _ = velocity_lines.find_cavity(vt0, lo, self.voxel_size_real)
             self.cavity = (centre, radius)
+            self.cavity_seeds = velocity_lines.step0_surface_seeds(vt0, lo, self.voxel_size_real, STREAMLINE_SEEDS)
         except ValueError:
-            self.cavity = None
+            self.cavity = self.cavity_seeds = None
 
         # colour ranges from a sample of frames (the whole trajectory may not fit in memory)
         sample = np.unique(np.linspace(0, self.ntimesteps - 1,
@@ -225,12 +227,11 @@ class VoxelGrid:
         return r / self.voxel_size_real * VOXEL_SIZE
 
     def streamline_seeds(self, picked=None):
-        """Seeds in display units: the default cap (velocity_lines.cap_seeds) of the sphere one voxel outside the
-        frame-0 bubble, and a small sphere around a picked voxel (ix, iy, iz)."""
+        """Seeds in display units: on the frame-0 bubble's wall over the default cap
+        (velocity_lines.step0_surface_seeds), and a small sphere around a picked voxel (ix, iy, iz)."""
         parts = []
-        if self.cavity is not None:
-            centre, radius = self.cavity
-            s = velocity_lines.cap_seeds(centre, radius + self.voxel_size_real, STREAMLINE_SEEDS)
+        if self.cavity_seeds is not None:
+            s = self.cavity_seeds
             parts.append(np.column_stack(self.angstrom_to_display(s[:, 0], s[:, 1], s[:, 2])))
         if picked is not None:
             centre = (np.asarray(picked, dtype=np.float64) + 0.5) * VOXEL_SIZE

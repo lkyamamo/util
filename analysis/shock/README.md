@@ -12,7 +12,7 @@ makes the same files.
 | `voxel_frame.py` | The sums of a frame → its h5: raw per-voxel values, the Si surface, and the rod's hydronium counts and water density. |
 | `merge_h5.py`, `merge_h5.slurm` | Per-frame h5 files → `trajectory.h5`: the jet tip in every frame (`finalize_jet_tip`), then the crater reference, depth map and sphere fit. |
 | `shock_vis_pyvista.py` | Interactive 3D viewer of `trajectory.h5`, one frame in memory at a time. Display-only smoothing (`b`); streamlines of the frame shown (`l`). |
-| `velocity_lines.py` | Streamlines of `v_COM` at the steps named, from `trajectory.h5` or `output_<step>.h5` → `.vtp` per step. Seeds on the upstream cap of a sphere around the step-0 bubble. |
+| `velocity_lines.py` | Streamlines of `v_COM` at the steps named, from `trajectory.h5` or `output_<step>.h5` → `.vtp` per step. Seeds on the step-0 bubble's wall, over its upstream cap. |
 | `render_velocity_lines.py` | Off-screen PNG per step named: the streamlines coloured by speed over a translucent cut through the bubble's axis. |
 | `plot_trajectory.py` | Jet tip, hydronium and crater plots vs time from `trajectory.h5`. |
 | `from_trajectory/` | The same analysis of a LAMMPS dump already on disk. |
@@ -105,12 +105,15 @@ python render_velocity_lines.py trajectory.h5 --steps 30000,40000 --timestep-siz
 - **Field:** `v_COM` at the voxel centres, trilinear between them. VTK's RK4-5 tracer, steps of at most a quarter voxel.
 - **Walls:** an empty voxel has velocity 0, and a line ends where the interpolated water occupancy crosses ½, so it
   stops on the bubble wall or the piston gap and never crosses either.
-- **Seeds:** by default, a Fibonacci lattice on the cap within 45° (`--seed-cap`) of +x (`--cap-axis`, upstream) of
-  the sphere one voxel outside the bubble at step 0, so the lines form a round bundle into the jet. On 0328, 30°
+- **Seeds:** by default, on the wall of the bubble at step 0, `--seed-offset` (1 Å) outside it, and the same for
+  every frame drawn. Rays from the bubble's centre, spread evenly over the cap within 45° (`--seed-cap`) of +x
+  (`--cap-axis`, upstream), stop where the trilinear mask of the bubble crosses ½, the surface the lines end on.
+  The lines form a round bundle into the jet. On 0328 the seeds sit 140–150 Å from the centre (R 144 Å). On 0328, 30°
   gives a tight cylinder and 60° also wraps the wall flow; `--seed-cap 180` is the whole sphere. The bubble is the
   largest empty region touching neither x face, found in the step-0 frame, or `output_0.h5` beside the inputs.
   - `--seed-band W` (with `--seed-cap 180`) keeps the seeds within W Å of the plane through the axis.
-  - Instead: `--bubble-center`/`--bubble-radius`, `--seed-plane X` or `--seed-file`.
+  - Instead: `--bubble-center`/`--bubble-radius` (a sphere at R + `--seed-offset` Å), `--seed-plane X` or
+    `--seed-file`.
 - **The cut:** the NaN-aware mean of `--cut-property` over the voxels within `--cut-half-width` of the plane
   y = bubble centre.
 - **Speeds** are in km/s, in the lab frame.
@@ -156,6 +159,9 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 | `test_seed_positions_in_angstrom_map_to_the_right_voxel` | known answer | vx = 0.1(x + 100) on a grid with xlo = −37 Å: origin, spacing and dimensions, and the speed at a seed equal to 0.01(x + 100) km/s | 1e-5 relative |
 | `test_lines_end_at_the_minimum_speed` | known answer | vx = 0.1x Å/ps: traced toward smaller x, the line ends at x = 75 Å (0.75 km/s), its slowest point is 0.75 km/s, a 0.5 km/s seed gives no line, and with no minimum it goes further | 1e-3 Å; 1e-4 km/s |
 | `test_cap_seeds_cover_the_cap_evenly[3 axes]` | known answer | θ = 40°, 2000 seeds: all at R and within θ of the axis, mean direction on the axis, half within the angle that halves the cap's area; 180° is the whole sphere | 1e-9; 0.5°; 1 % |
+| `test_wall_seeds_on_a_spherical_cavity` | known answer | R = 50 Å cavity centred on a voxel: the +x ray stops at +45 Å (midway between +40 empty and +50 water), +46 with a 1 Å offset; every ray of 300 at mask occupancy ½ (independent interpolant), within half a voxel diagonal of R; default seeds on the 45° cap each give a line | 1e-6 Å; 8.7 Å |
+| `test_wall_seeds_on_a_cubic_cavity_meet_the_face_and_round_the_edge` | known answer | Cube cavity, centres 105–195 Å: the +x ray stops on the face at 200 Å; the (1, 1, 0) ray where (1 − f)² = ½, at 197.93 Å | 1e-6 Å |
+| `test_wall_seeds_ignore_the_piston_gap_and_need_the_centre_inside` | invariant, known answer | An empty slab at the top x face leaves the seeds unchanged; a centre outside its cavity is refused | exact |
 | `test_cap_in_a_uniform_flow_gives_a_cylinder` | known answer | A 45° cap on +x in a flow along −x: seeds within R sin θ of the axis, and every line straight at its seed's distance from the axis | 1e-6 Å |
 | `test_sphere_seeds_lie_on_the_sphere_and_in_the_band` | known answer | Seeds on the sphere, evenly spread; all n within the band | 1e-8; 1 Å |
 | `test_cutting_the_box_leaves_the_lines_unchanged` | invariant | A sub-box holding the line gives the same points | 1e-4 Å |
@@ -163,7 +169,7 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 | `test_seed_order_does_not_change_the_lines` | invariant | Seeds reversed: the same line per seed and direction | 1e-6 Å |
 | `test_lines_match_solve_ivp_on_a_trilinear_interpolant[rotation, linear]` | independent implementation | scipy `solve_ivp` (RK45, rtol 1e-9) in arc length on `RegularGridInterpolator` of the same voxels | 0.1 Å (point to curve) |
 | `test_per_frame_files_are_ordered_by_step_and_checked_for_one_grid`, `test_trajectory_frames_are_read_by_step` | known answer | Both inputs read by MD step whatever the path order; a file on another grid refused; a missing step a `KeyError` | exact |
-| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; a step not in the inputs is refused before any is written; `--seed-band` without `--seed-cap 180` refused; the bubble comes from `output_0.h5` beside the inputs; seeds at R + 1 voxel, on the 45° cap about +x | 1e-3 Å |
+| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; a step not in the inputs is refused before any is written; `--seed-band` without `--seed-cap 180` refused; the bubble comes from `output_0.h5` beside the inputs; seeds 1 Å outside the wall (mask occupancy ½ 1 Å back along the ray), on the 45° cap about +x | 1e-4 occupancy |
 | `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, cap seeds (plus 50 around a picked voxel) and lines (0.75 km/s minimum) equal `velocity_lines.py`'s in Å | 1e-3 Å |
 | `test_pinned_collapse_lines` | regression | The forward ends of five seeds in the synthetic collapse (pyvista 0.49.2, VTK 9.7.2), each on the wall; a change means the field building or tracer settings changed | 0.5 Å |
 | `test_real_frames_are_read_correctly` | known answer on real data | Runs only when `SHOCK_REAL_VOXELS` names 0328's `voxel_output` (skipped in CI). 104 × 60 × 60 at 10 Å, xlo = −1.064 Å; 200 random voxels sit at their centres with their `v_COM` (0 where empty, and empty is exactly NaN `v_COM`); steps ordered; the step-0 bubble is 12,454 voxels at (697.9, 300, 300) Å, R 143.8 Å, measured by hand; a line from a water voxel stays in the box | 1e-6; 5 Å; 10 Å |
@@ -195,5 +201,5 @@ tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.p
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-16 on top of `99f78ec`: `python -m pytest -q -p no:anyio` in `analysis/`: 84 passed, 1 skipped, 2 deselected (31.8 s)
+- Fast: 2026-12-16 on top of `5ff5094`: `python -m pytest -q -p no:anyio` in `analysis/`: 87 passed, 1 skipped, 2 deselected (41.0 s)
 - Slow: none defined
