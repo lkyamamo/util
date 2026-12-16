@@ -1,0 +1,351 @@
+"""Streamlines of the voxel velocity v_COM at chosen frames of a bubble collapse.
+
+    python velocity_lines.py trajectory.h5 --steps 20000,30000 --out lines/
+    python velocity_lines.py voxel_output/output_20000.h5 voxel_output/output_30000.h5 --steps 20000,30000
+
+The input is a trajectory.h5 from merge_h5.py or per-frame output_<step>.h5 files. Only the steps named are
+traced; each gives lines/velocity_lines_<step>.vtp (ParaView, OVITO or render_velocity_lines.py open it).
+
+Field: v_COM at the voxel centres, trilinear between them (VTK's streamline tracer, RK4-5, steps of at most a
+quarter voxel). An empty voxel (voxel_type 0) has velocity 0, and each line is cut where the interpolated water
+occupancy falls below 1/2, so lines end on the bubble wall or the piston gap and never cross them.
+
+Seeds (default): a Fibonacci lattice on the sphere of radius R + --seed-offset around the bubble at step 0, the
+largest connected group of empty voxels that touches neither x face (the gap behind the piston touches one).
+y and z are not treated as periodic. Speeds are stored in km/s (1 Å/ps = 0.1 km/s).
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+from scipy import ndimage
+
+GRID_ATTRS = ('nx', 'ny', 'nz', 'xlo', 'ylo', 'zlo', 'voxel_size')
+KMS_PER_ANGSTROM_PS = 0.1
+MAX_STEP_VOXELS = 0.25          # largest integration step, in voxels
+WATER_CUTOFF = 0.5              # lines end where the interpolated occupancy falls below this
+GOLDEN_ANGLE = np.pi * (3.0 - np.sqrt(5.0))
+
+
+# ----------------------------------------------------------------------------------------------- frames
+
+class Frame:
+    """One frame of a trajectory.h5 (index into its time axis) or of an output_<step>.h5 (index None)."""
+
+    def __init__(self, h5, index, step):
+        self.h5, self.index, self.step = h5, index, int(step)
+
+    def read(self, name):
+        ds = self.h5[name]
+        return np.asarray(ds[self.index] if self.index is not None else ds[()])
+
+
+class FrameSet:
+    """Frames by MD step from one trajectory.h5 or any number of output_<step>.h5, on one grid."""
+
+    def __init__(self, paths):
+        paths = [Path(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths)]
+        if not paths:
+            raise ValueError("no input files")
+        self.files, frames, grid = [], [], None
+        for path in paths:
+            h5 = h5py.File(path, 'r')
+            self.files.append(h5)
+            g = {k: float(h5.attrs[k]) for k in GRID_ATTRS}
+            if grid is None:
+                grid = g
+            else:
+                differ = [k for k in GRID_ATTRS if not np.isclose(g[k], grid[k])]
+                if differ:
+                    raise ValueError(f"{path} is on another grid ({', '.join(differ)})")
+            if 'timestep' in h5 and isinstance(h5['timestep'], h5py.Dataset) and h5['timestep'].ndim == 1:
+                frames += [Frame(h5, i, s) for i, s in enumerate(h5['timestep'][()])]
+            else:
+                frames.append(Frame(h5, None, h5.attrs['timestep']))
+        self.frames = sorted(frames, key=lambda f: f.step)
+        steps = [f.step for f in self.frames]
+        if len(set(steps)) != len(steps):
+            raise ValueError("the same step appears twice in the inputs")
+        self.shape = tuple(int(grid[k]) for k in ('nx', 'ny', 'nz'))
+        self.lo = np.array([grid['xlo'], grid['ylo'], grid['zlo']])
+        self.voxel_size = grid['voxel_size']
+        self.paths = paths
+
+    @property
+    def steps(self):
+        return [f.step for f in self.frames]
+
+    def by_step(self, step):
+        for f in self.frames:
+            if f.step == int(step):
+                return f
+        raise KeyError(f"step {step} is not in the inputs (have {self.steps[0]}..{self.steps[-1]})")
+
+    def centres(self, axis):
+        """Voxel centres along an axis, Å."""
+        return self.lo[axis] + (np.arange(self.shape[axis]) + 0.5) * self.voxel_size
+
+    def close(self):
+        for h5 in self.files:
+            h5.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def box_slices(fs, box):
+    """Voxel slices whose centres lie in box ((x0, x1), (y0, y1), (z0, z1)) Å; the whole grid for None."""
+    if box is None:
+        return tuple(slice(0, n) for n in fs.shape)
+    out = []
+    for axis, (a, b) in enumerate(box):
+        idx = np.flatnonzero((fs.centres(axis) >= min(a, b)) & (fs.centres(axis) <= max(a, b)))
+        if len(idx) < 2:
+            raise ValueError(f"the box holds fewer than 2 voxel centres along axis {'xyz'[axis]}")
+        out.append(slice(int(idx[0]), int(idx[-1]) + 1))
+    return tuple(out)
+
+
+# ------------------------------------------------------------------------------------------------ field
+
+def field_from_arrays(v_com, voxel_type, origin, spacing):
+    """pyvista ImageData with the velocity at the voxel centres (point data 'velocity', Å/ps) and the water
+    occupancy ('water', 1 or 0). origin is the first voxel centre. Empty voxels (voxel_type 0, or NaN v_COM)
+    have velocity 0."""
+    import pyvista as pv
+    v_com = np.asarray(v_com, dtype=np.float64)
+    empty = (np.asarray(voxel_type) == 0) | np.isnan(v_com).any(axis=-1)
+    v = np.where(empty[..., None], 0.0, v_com)
+    img = pv.ImageData(dimensions=v.shape[:3], origin=tuple(float(o) for o in origin),
+                       spacing=(float(spacing),) * 3)
+    img.point_data['velocity'] = np.stack([v[..., k].ravel(order='F') for k in range(3)], axis=1)
+    img.point_data['water'] = (~empty).astype(np.float64).ravel(order='F')
+    img.set_active_vectors('velocity')
+    return img
+
+
+def smooth_velocity(v_com, voxel_type):
+    """The viewer's 7³ NaN-aware box mean of v_COM (shock_vis_pyvista.smooth_for_display)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from shock_vis_pyvista import smooth_for_display
+    return smooth_for_display('v_COM', v_com, voxel_type)
+
+
+def frame_field(fs, frame, box=None, smooth=False):
+    """The velocity field of one frame, in Å, limited to box. Smoothing is done on the whole grid first."""
+    v = frame.read('v_COM')
+    vt = frame.read('voxel_type')
+    if smooth:
+        v = smooth_velocity(v, vt)
+    sl = box_slices(fs, box)
+    origin = [fs.centres(a)[sl[a].start] for a in range(3)]
+    return field_from_arrays(v[sl], vt[sl], origin, fs.voxel_size)
+
+
+# ------------------------------------------------------------------------------------------------ seeds
+
+def find_cavity(voxel_type, lo, voxel_size):
+    """(centre Å, radius Å, count) of the largest connected group of empty voxels touching neither x face."""
+    labels, n = ndimage.label(np.asarray(voxel_type) == 0)
+    if n == 0:
+        raise ValueError("no empty voxels: no cavity")
+    touching = set(np.unique(labels[0])) | set(np.unique(labels[-1]))
+    sizes = ndimage.sum_labels(np.ones_like(labels), labels, index=np.arange(1, n + 1))
+    candidates = [(s, i + 1) for i, s in enumerate(sizes) if (i + 1) not in touching]
+    if not candidates:
+        raise ValueError("every empty region touches an x face: no cavity")
+    count, label = max(candidates)
+    idx = np.argwhere(labels == label)
+    centre = np.asarray(lo) + (idx.mean(axis=0) + 0.5) * voxel_size
+    radius = (3.0 * count / (4.0 * np.pi)) ** (1.0 / 3.0) * voxel_size
+    return centre, radius, int(count)
+
+
+def sphere_seeds(centre, radius, n, half_band=None):
+    """n points on a Fibonacci lattice on a sphere, with y as its pole axis. With half_band, all n lie within
+    half_band of the plane y = centre_y (a uniform y is a uniform area on a sphere, Archimedes)."""
+    h = radius if half_band is None else min(half_band, radius)
+    i = np.arange(n)
+    y = -h + (i + 0.5) * (2.0 * h / n)
+    rho = np.sqrt(np.maximum(radius ** 2 - y ** 2, 0.0))
+    phi = i * GOLDEN_ANGLE
+    pts = np.stack([rho * np.cos(phi), y, rho * np.sin(phi)], axis=1)
+    return pts + np.asarray(centre, dtype=np.float64)
+
+
+def plane_seeds(fs, x, n, box=None):
+    """About n seeds on a square lattice in the plane at x, over the box's (or grid's) y and z centres."""
+    sl = box_slices(fs, box)
+    y = fs.centres(1)[sl[1]]
+    z = fs.centres(2)[sl[2]]
+    k = max(int(np.ceil(np.sqrt(n))), 1)
+    yy, zz = np.meshgrid(np.linspace(y[0], y[-1], k), np.linspace(z[0], z[-1], k), indexing='ij')
+    return np.stack([np.full(yy.size, float(x)), yy.ravel(), zz.ravel()], axis=1)
+
+
+# ---------------------------------------------------------------------------------------------- tracing
+
+def _cells(poly):
+    """(point ids) of each polyline cell of a PolyData."""
+    lines, out, i = np.asarray(poly.lines), [], 0
+    while i < len(lines):
+        k = int(lines[i])
+        out.append(lines[i + 1:i + 1 + k])
+        i += 1 + k
+    return out
+
+
+def streamlines(field, seeds, max_length=None):
+    """Streamlines through field from each seed, both ways, cut where the water occupancy falls below 1/2.
+    PolyData with one polyline per seed and direction; point data 'speed_kms', cell data 'seed_id' and
+    'direction' (+1 forward, -1 backward). A seed outside the water gives no line."""
+    import pyvista as pv
+    seeds = np.atleast_2d(np.asarray(seeds, dtype=np.float64))
+    spacing = float(field.spacing[0])
+    if max_length is None:
+        max_length = float(np.linalg.norm(np.subtract(field.bounds[1::2], field.bounds[0::2])))
+    traced = field.streamlines_from_source(
+        pv.PolyData(seeds), vectors='velocity', integrator_type=45, integration_direction='both',
+        initial_step_length=0.1, step_unit='cl', min_step_length=0.001, max_step_length=MAX_STEP_VOXELS,
+        max_steps=int(4 * max_length / spacing / MAX_STEP_VOXELS) + 100, terminal_speed=1e-9,
+        max_error=1e-8, max_length=float(max_length), compute_vorticity=False, interpolator_type='point')
+
+    points, lines, seed_ids, directions, speed = [], [], [], [], []
+    n_pts = 0
+    for cell, ids in enumerate(_cells(traced)):
+        sid = int(traced.cell_data['SeedIds'][cell])
+        pts = traced.points[ids]
+        water = traced.point_data['water'][ids]
+        vel = traced.point_data['velocity'][ids]
+        if len(ids) < 2 or water[0] < WATER_CUTOFF:
+            continue
+        direction = -1 if np.dot(vel[0], pts[1] - pts[0]) < 0 else 1
+        dry = np.flatnonzero(water < WATER_CUTOFF)
+        if len(dry):                        # end where the occupancy crosses 1/2, between the last wet point
+            j = int(dry[0])                 # and the first dry one (linear, as the interpolation is along a step)
+            f = (water[j - 1] - WATER_CUTOFF) / (water[j - 1] - water[j])
+            pts = np.vstack([pts[:j], pts[j - 1] + f * (pts[j] - pts[j - 1])])
+            vel = np.vstack([vel[:j], vel[j - 1] + f * (vel[j] - vel[j - 1])])
+        keep = len(pts)
+        points.append(pts)
+        speed.append(np.linalg.norm(vel, axis=1) * KMS_PER_ANGSTROM_PS)
+        lines.append(np.concatenate([[keep], np.arange(n_pts, n_pts + keep)]))
+        seed_ids.append(sid)
+        directions.append(direction)
+        n_pts += keep
+    if not points:
+        return pv.PolyData()
+    out = pv.PolyData(np.concatenate(points), lines=np.concatenate(lines))
+    out.point_data['speed_kms'] = np.concatenate(speed)
+    out.cell_data['seed_id'] = np.asarray(seed_ids, dtype=np.int64)
+    out.cell_data['direction'] = np.asarray(directions, dtype=np.int8)
+    return out
+
+
+def line_points(poly):
+    """[(seed_id, direction, points (N, 3))] of a streamlines() result."""
+    if poly.n_points == 0:
+        return []
+    return [(int(poly.cell_data['seed_id'][c]), int(poly.cell_data['direction'][c]), poly.points[ids])
+            for c, ids in enumerate(_cells(poly))]
+
+
+# ---------------------------------------------------------------------------------------- shared CLI
+
+def parse_steps(text):
+    return [int(s) for s in str(text).split(',') if s.strip()]
+
+
+def parse_box(values):
+    if values is None:
+        return None
+    v = [float(x) for x in values]
+    return ((v[0], v[1]), (v[2], v[3]), (v[4], v[5]))
+
+
+def add_common_arguments(p):
+    p.add_argument('inputs', nargs='+', help="trajectory.h5, or output_<step>.h5 files")
+    p.add_argument('--steps', required=True, type=parse_steps,
+                   help="comma-separated MD steps to draw; only these are traced")
+    p.add_argument('--box', nargs=6, metavar=('X0', 'X1', 'Y0', 'Y1', 'Z0', 'Z1'),
+                   help="limit the field to this box (Å); default the whole grid")
+    p.add_argument('--smooth', action='store_true', help="the viewer's 7³ NaN-aware mean of v_COM first")
+    p.add_argument('--max-length', type=float, help="longest line each way, Å (default the box diagonal)")
+    s = p.add_argument_group('seeds (default: a sphere around the bubble at step 0)')
+    s.add_argument('--n-seeds', type=int, default=400)
+    s.add_argument('--seed-offset', type=float, default=1.0, help="voxels outside the bubble radius")
+    s.add_argument('--seed-band', type=float, help="keep seeds within this many Å of the plane y = centre")
+    s.add_argument('--bubble-center', nargs=3, type=float, metavar=('X', 'Y', 'Z'), help="Å; skips detection")
+    s.add_argument('--bubble-radius', type=float, help="Å; skips detection")
+    s.add_argument('--cavity-frame', help="h5 file whose cavity is the bubble (default the step-0 frame)")
+    s.add_argument('--seed-plane', type=float, metavar='X', help="seed a y-z plane at this x (Å) instead")
+    s.add_argument('--seed-file', help="text file of seed points x y z (Å) instead")
+
+
+def cavity_frame_path(fs, args):
+    """The file whose voxel_type holds the bubble: --cavity-frame, the step-0 frame of the inputs, or
+    output_0.h5 beside the first per-frame input."""
+    if args.cavity_frame:
+        return args.cavity_frame
+    if 0 in fs.steps:
+        return None
+    sibling = fs.paths[0].parent / 'output_0.h5'
+    if sibling.exists():
+        return sibling
+    raise SystemExit("no step-0 frame to find the bubble in: pass --cavity-frame, or --bubble-center and "
+                     "--bubble-radius, or --seed-plane / --seed-file")
+
+
+def bubble(fs, args):
+    """(centre Å, radius Å) of the bubble, from the flags or detected at step 0."""
+    centre = None if args.bubble_center is None else np.asarray(args.bubble_center, dtype=float)
+    radius = args.bubble_radius
+    if centre is None or radius is None:
+        path = cavity_frame_path(fs, args)
+        if path is None:
+            vt = fs.by_step(0).read('voxel_type')
+        else:
+            with FrameSet([path]) as cf:
+                vt = cf.frames[0].read('voxel_type')
+        c, r, _ = find_cavity(vt, fs.lo, fs.voxel_size)
+        centre = c if centre is None else centre
+        radius = r if radius is None else radius
+    return centre, float(radius)
+
+
+def seeds_from_args(fs, args):
+    if args.seed_file:
+        return np.atleast_2d(np.loadtxt(args.seed_file, dtype=float))[:, :3]
+    if args.seed_plane is not None:
+        return plane_seeds(fs, args.seed_plane, args.n_seeds, parse_box(args.box))
+    centre, radius = bubble(fs, args)
+    return sphere_seeds(centre, radius + args.seed_offset * fs.voxel_size, args.n_seeds, args.seed_band)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_common_arguments(p)
+    p.add_argument('--out', default='velocity_lines', help="output folder (default velocity_lines/)")
+    args = p.parse_args(argv)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    with FrameSet(args.inputs) as fs:
+        seeds = seeds_from_args(fs, args)
+        for step in args.steps:
+            field = frame_field(fs, fs.by_step(step), parse_box(args.box), args.smooth)
+            lines = streamlines(field, seeds, args.max_length)
+            path = out / f'velocity_lines_{step}.vtp'
+            lines.save(path)
+            n = 0 if lines.n_points == 0 else lines.n_cells
+            print(f"step {step}: {n} lines from {len(seeds)} seeds -> {path}")
+
+
+if __name__ == '__main__':
+    main()

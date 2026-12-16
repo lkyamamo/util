@@ -15,6 +15,8 @@ import h5py
 import numpy as np
 from scipy.ndimage import uniform_filter
 
+import velocity_lines
+
 VOXEL_SIZE = 1.0
 VOXEL_GAP  = 0.05   # fractional gap between voxels
 
@@ -44,6 +46,9 @@ PLAY_SPEEDS_MS = [500, 250, 100, 50, 20]
 
 ARROW_LENGTH_MIN = 0.5
 ARROW_LENGTH_MAX = 3.0
+
+STREAMLINE_SEEDS = 400        # on the sphere around the bubble at frame 0 (velocity_lines.py)
+STREAMLINE_PICK_SEEDS = 50    # on a sphere of 1.5 voxels around a picked voxel
 
 _CORNERS = np.array([
     [-1,-1,-1],[+1,-1,-1],[+1,+1,-1],[-1,+1,-1],
@@ -81,6 +86,7 @@ KEY_HELP = (
     "c              : toggle crater/surface coloring (Si mode)\n"
     "v              : toggle velocity vectors\n"
     "< / >          : scale velocity arrows down / up\n"
+    "l              : toggle streamlines (this frame)\n"
     "--- Voxel Inspection ---\n"
     "left-click     : select voxel, show its properties\n"
     "i              : clear voxel selection\n"
@@ -172,6 +178,14 @@ class VoxelGrid:
         self.zlo = float(h5.attrs.get('zlo', 0.0))
         self.voxel_size_real = float(h5.attrs.get('voxel_size', 10.0))
 
+        # the bubble at frame 0 (Å), where the streamline seeds go; None if there is no cavity
+        try:
+            centre, radius, _ = velocity_lines.find_cavity(
+                np.asarray(h5['voxel_type'][0]), (self.xlo, self.ylo, self.zlo), self.voxel_size_real)
+            self.cavity = (centre, radius)
+        except ValueError:
+            self.cavity = None
+
         # colour ranges from a sample of frames (the whole trajectory may not fit in memory)
         sample = np.unique(np.linspace(0, self.ntimesteps - 1,
                                        min(RANGE_SAMPLE_FRAMES, self.ntimesteps)).astype(int))
@@ -209,6 +223,32 @@ class VoxelGrid:
 
     def radius_to_display(self, r):
         return r / self.voxel_size_real * VOXEL_SIZE
+
+    def streamline_seeds(self, picked=None):
+        """Seeds in display units: a sphere one voxel outside the frame-0 bubble, and a small sphere around a
+        picked voxel (ix, iy, iz)."""
+        parts = []
+        if self.cavity is not None:
+            centre, radius = self.cavity
+            s = velocity_lines.sphere_seeds(centre, radius + self.voxel_size_real, STREAMLINE_SEEDS)
+            parts.append(np.column_stack(self.angstrom_to_display(s[:, 0], s[:, 1], s[:, 2])))
+        if picked is not None:
+            centre = (np.asarray(picked, dtype=np.float64) + 0.5) * VOXEL_SIZE
+            parts.append(velocity_lines.sphere_seeds(centre, 1.5 * VOXEL_SIZE, STREAMLINE_PICK_SEEDS))
+        return np.concatenate(parts) if parts else np.empty((0, 3))
+
+    def streamlines(self, seeds):
+        """Streamlines of the current frame's v_COM (smoothed if smoothing is on), seeds and lines in display
+        units. Traced in Å, as velocity_lines.py does, then moved to display units."""
+        lo = np.array([self.xlo, self.ylo, self.zlo])
+        to_angstrom = self.voxel_size_real / VOXEL_SIZE
+        field = velocity_lines.field_from_arrays(self.frame('v_COM'), self.frame('voxel_type'),
+                                                 origin=lo + 0.5 * self.voxel_size_real,
+                                                 spacing=self.voxel_size_real)
+        lines = velocity_lines.streamlines(field, lo + np.asarray(seeds) * to_angstrom)
+        if lines.n_points:
+            lines.points = (lines.points - lo) / to_angstrom
+        return lines
 
     def _compute_mask(self):
         vtype = self.frame('voxel_type')
@@ -344,12 +384,14 @@ def main(argv=None):
     crater_color_mode  = [False]
     show_velocity_vecs = [False]
     velocity_scale     = [1.0]
+    show_streamlines   = [False]
 
     selected_voxel = [None]
 
     surface_plane_actor = [None]
     sphere_cap_actor    = [None]
     velocity_actor      = [None]
+    streamline_actor    = [None]
 
     def _info_text():
         speed_ms = PLAY_SPEEDS_MS[play_speed_idx[0]]
@@ -468,6 +510,23 @@ def main(argv=None):
         velocity_actor[0] = pl.add_mesh(arrows, scalars='magnitude', cmap='coolwarm',
                                         show_scalar_bar=False, pickable=False)
 
+    def _update_streamlines():
+        if streamline_actor[0] is not None:
+            pl.remove_actor(streamline_actor[0])
+            streamline_actor[0] = None
+        if not show_streamlines[0]:
+            return
+        seeds = grid.streamline_seeds(selected_voxel[0])
+        if len(seeds) == 0:
+            print("Streamlines: no bubble at frame 0 and no picked voxel to seed from")
+            return
+        lines = grid.streamlines(seeds)
+        if lines.n_points == 0:
+            return
+        streamline_actor[0] = pl.add_mesh(lines, scalars='speed_kms', cmap='turbo',
+                                          render_lines_as_tubes=True, line_width=3,
+                                          show_scalar_bar=False, pickable=False)
+
     def refresh():
         mesh, lo, hi, is_cat = grid.build_mesh(pv, crater_colors=crater_color_mode[0])
         pl.remove_actor(actor[0])
@@ -485,6 +544,7 @@ def main(argv=None):
         _update_surface_plane()
         _update_sphere_cap()
         _update_velocity_vectors()
+        _update_streamlines()
         info_actor.SetText(2, _info_text())
         voxel_info_actor.SetText(3, _voxel_info_text())
         _render()
@@ -641,6 +701,10 @@ def main(argv=None):
         show_velocity_vecs[0] = not show_velocity_vecs[0]
         _update_velocity_vectors(); _render()
 
+    def toggle_streamlines():
+        show_streamlines[0] = not show_streamlines[0]
+        _update_streamlines(); _render()
+
     def _scale_velocity(factor):
         velocity_scale[0] *= factor
         print(f"Velocity arrow scale: {velocity_scale[0]:.3f}")
@@ -675,11 +739,15 @@ def main(argv=None):
             return
         selected_voxel[0] = (ix, iy, iz)
         voxel_info_actor.SetText(3, _voxel_info_text())
+        if show_streamlines[0]:
+            _update_streamlines()
         _render()
 
     def clear_voxel_selection():
         selected_voxel[0] = None
         voxel_info_actor.SetText(3, "")
+        if show_streamlines[0]:
+            _update_streamlines()
         _render()
 
     keys = {
@@ -695,6 +763,7 @@ def main(argv=None):
         'equal': slice_thicker, 'minus': slice_thinner,
         'a': toggle_density_opacity, 'm': toggle_mesh, 'p': toggle_surface_plane,
         's': toggle_sphere_cap, 'c': toggle_crater_colors, 'v': toggle_velocity_vectors,
+        'l': toggle_streamlines,
         'less': lambda: _scale_velocity(0.5), 'greater': lambda: _scale_velocity(2.0),
         'h': toggle_help, 'i': clear_voxel_selection,
         'F1': lambda: _set_camera_view('+x'), 'F2': lambda: _set_camera_view('-x'),

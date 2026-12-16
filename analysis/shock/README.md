@@ -11,7 +11,9 @@ makes the same files.
 | `voxel_sums.py` | The per-voxel sums over atoms, and the constants (voxel size, rod, cutoffs). numpy only: every rank loads it. |
 | `voxel_frame.py` | The sums of a frame → its h5: raw per-voxel values, the Si surface, and the rod's hydronium counts and water density. |
 | `merge_h5.py`, `merge_h5.slurm` | Per-frame h5 files → `trajectory.h5`: the jet tip in every frame (`finalize_jet_tip`), then the crater reference, depth map and sphere fit. |
-| `shock_vis_pyvista.py` | Interactive 3D viewer of `trajectory.h5`, one frame in memory at a time. Display-only smoothing (`b`). |
+| `shock_vis_pyvista.py` | Interactive 3D viewer of `trajectory.h5`, one frame in memory at a time. Display-only smoothing (`b`); streamlines of the frame shown (`l`). |
+| `velocity_lines.py` | Streamlines of `v_COM` at the steps named, from `trajectory.h5` or `output_<step>.h5` → `.vtp` per step. Seeds on a sphere around the step-0 bubble. |
+| `render_velocity_lines.py` | Off-screen PNG per step named: the streamlines coloured by speed over a translucent cut through the bubble's axis. |
 | `plot_trajectory.py` | Jet tip, hydronium and crater plots vs time from `trajectory.h5`. |
 | `from_trajectory/` | The same analysis of a LAMMPS dump already on disk. |
 | `etc/` | Design notes and a hand-driven notebook. |
@@ -89,9 +91,33 @@ threshold above the shock-compressed water in the layer below the bubble and bel
   surface, crater and jet-tip stop.
 - The voxel pressure has not been compared with LAMMPS's own pressure.
 
+## Streamlines at key frames
+
+Only the steps named are drawn. Per-frame files work, so a few frames can be copied off the cluster:
+
+```
+python velocity_lines.py voxel_output/output_{0,30000,40000}.h5 --steps 30000,40000 --out lines/
+python render_velocity_lines.py trajectory.h5 --steps 30000,40000 --timestep-size 0.00025 \
+    --seed-band 30 --n-seeds 150 --cut-property density --out figs/ [--smooth] [--save-view v.json | --view v.json]
+```
+
+- **Field:** `v_COM` at the voxel centres, trilinear between them. VTK's RK4-5 tracer, steps of at most a quarter voxel.
+- **Walls:** an empty voxel has velocity 0, and a line ends where the interpolated water occupancy crosses ½, so it
+  stops on the bubble wall or the piston gap and never crosses either.
+- **Seeds:** by default, a Fibonacci lattice on the sphere one voxel outside the bubble at step 0. The bubble is the
+  largest empty region touching neither x face, found in the step-0 frame, or `output_0.h5` beside the inputs.
+  - `--seed-band W` keeps the seeds within W Å of the plane through the axis.
+  - Instead: `--bubble-center`/`--bubble-radius`, `--seed-plane X` or `--seed-file`.
+- **The cut:** the NaN-aware mean of `--cut-property` over the voxels within `--cut-half-width` of the plane
+  y = bubble centre.
+- **Speeds** are in km/s, in the lab frame.
+- **In still water** a line follows the voxel noise; `--smooth` (the viewer's 7³ mean) quiets it.
+- **The renderer** needs an off-screen-capable VTK: the pip wheel's EGL/OSMesa on CARC.
+
 ## Verification
 
-`test_insitu_voxels.py` tests `insitu_voxels.py` with a stand-in for LAMMPS; `test_merge_h5.py` tests `merge_h5.py`
+`test_velocity_lines.py` tests `velocity_lines.py` and the viewer's streamlines; `test_render_velocity_lines.py`
+tests `render_velocity_lines.py`. `test_insitu_voxels.py` tests `insitu_voxels.py` with a stand-in for LAMMPS; `test_merge_h5.py` tests `merge_h5.py`
 (and the dump reader followed by the merge); `test_shock_vis_smoothing.py` tests the smoothing in
 `shock_vis_pyvista.py`. `voxel_sums.py` and `voxel_frame.py` are tested by
 `from_trajectory/test_voxel_analysis.py` (its README). Run from `analysis/`: `python -m pytest -q shock/`.
@@ -108,6 +134,36 @@ threshold above the shock-compressed water in the layer below the bubble and bel
 | `test_merge_refuses_frames_on_different_grids` | known answer | Frames with different `nx` are refused | — |
 | `test_voxel_frames_merge_into_a_trajectory` | known answer | Two frames through `voxel_analysis.py` then the merge: ordered by timestep, every dataset gains a time axis, jet datasets written | exact |
 | `test_uniform_field_is_unchanged_including_the_edges`, `test_a_single_value_spreads_over_the_kernel_box`, `test_nan_voxels_are_skipped_and_isolated_ones_stay_nan`, `test_density_counts_empty_voxels_as_zero`, `test_voxel_type_is_never_smoothed_and_v_com_is_per_component`, `test_frame_source_reads_one_frame_and_toggles_smoothing` | known answer | Display smoothing: a uniform field is kept; a point spreads to 1/343 over 7³; NaN-aware; density next to a void is 4/7 at the boundary (empty = 0), temperature stays 300; voxel type untouched; `FrameSource` reads one frame and smooths on toggle | 1e-8 |
+
+**Streamlines.** Every comparison is on generated voxel files. Real frames are only read.
+
+| Test | Method | Checked | Tolerance |
+|---|---|---|---|
+| `test_uniform_flow_gives_a_straight_line_to_the_box_face` | known answer | 50 Å/ps along x: both ways straight, ending within one step of the last voxel centre, speed 5.0 km/s | 1e-6 Å off-line; one step (2.5 Å) at the end |
+| `test_solid_body_rotation_stays_on_its_circle` | known answer | v = Ω × (r − c), ρ = 80 Å: on the circle, in the plane normal to Ω, one turn in 2πρ | 0.5 Å and 1 % in radius; 0.02 rad |
+| `test_linear_field_line_is_the_analytic_parabola` | known answer | v = (u₀, kx, 0) gives y = y₀ + k(x² − x₀²)/2u₀ (trilinear is exact on a linear field) | 0.1 Å |
+| `test_lines_end_on_an_empty_sphere_and_never_enter_it` | known answer | R = 50 Å empty sphere in a uniform flow: every point at occupancy ≥ ½ (independent trilinear interpolant), ends on the wall, the on-axis line at 200 Å, midway between the last water centre and the first empty one | 1e-6 occupancy; one voxel; 1e-3 Å |
+| `test_seeds_inside_the_cavity_give_no_lines` | known answer | Seeds in the empty region give no line | exact |
+| `test_cavity_is_found_and_the_piston_gap_ignored` | known answer | Carved R = 150 Å sphere with an empty slab at the top x face, xlo = −37 Å: centre, R, voxel count | half a voxel; one voxel; exact |
+| `test_no_cavity_is_an_error` | known answer | Only the piston gap empty: refused | — |
+| `test_seed_positions_in_angstrom_map_to_the_right_voxel` | known answer | vx = 0.1(x + 100) on a grid with xlo = −37 Å: origin, spacing and dimensions, and the speed at a seed equal to 0.01(x + 100) km/s | 1e-5 relative |
+| `test_sphere_seeds_lie_on_the_sphere_and_in_the_band` | known answer | Seeds on the sphere, evenly spread; all n within the band | 1e-8; 1 Å |
+| `test_cutting_the_box_leaves_the_lines_unchanged` | invariant | A sub-box holding the line gives the same points | 1e-4 Å |
+| `test_scaling_the_velocity_leaves_the_line_shapes_unchanged` | invariant | v × 7.5 in the synthetic collapse: the same curves and wall end points | 0.1 Å (curve to curve) |
+| `test_seed_order_does_not_change_the_lines` | invariant | Seeds reversed: the same line per seed and direction | 1e-6 Å |
+| `test_lines_match_solve_ivp_on_a_trilinear_interpolant[rotation, linear]` | independent implementation | scipy `solve_ivp` (RK45, rtol 1e-9) in arc length on `RegularGridInterpolator` of the same voxels | 0.1 Å (point to curve) |
+| `test_per_frame_files_are_ordered_by_step_and_checked_for_one_grid`, `test_trajectory_frames_are_read_by_step` | known answer | Both inputs read by MD step whatever the path order; a file on another grid refused; a missing step a `KeyError` | exact |
+| `test_cli_writes_only_the_steps_asked_and_finds_the_bubble_beside_them` | known answer | Only the step asked is written; the bubble comes from `output_0.h5` beside the inputs; seeds at R + 1 voxel | 1e-3 Å |
+| `test_viewer_lines_are_the_angstrom_lines_in_display_units` | independent implementation | The viewer's cavity, seeds (plus 50 around a picked voxel) and lines equal `velocity_lines.py`'s in Å | 1e-3 Å |
+| `test_pinned_collapse_lines` | regression | The forward ends of five seeds in the synthetic collapse (pyvista 0.49.2, VTK 9.7.2), each on the wall; a change means the field building or tracer settings changed | 0.5 Å |
+| `test_real_frames_are_read_correctly` | known answer on real data | Runs only when `SHOCK_REAL_VOXELS` names 0328's `voxel_output` (skipped in CI). 104 × 60 × 60 at 10 Å, xlo = −1.064 Å; 200 random voxels sit at their centres with their `v_COM` (0 where empty, and empty is exactly NaN `v_COM`); steps ordered; the step-0 bubble is 12,454 voxels at (697.9, 300, 300) Å, R 143.8 Å, measured by hand; a line from a water voxel stays in the box | 1e-6; 5 Å; 10 Å |
+| `test_render_writes_a_png_per_step_asked_at_the_size_asked` | known answer | Off-screen: one PNG per step asked, at the window size; `--save-view` writes a camera and `--view` reads it back. No pixels compared (they change with VTK) | exact |
+| `test_cut_is_the_nan_aware_mean_of_the_voxels_beside_the_plane` | known answer | Density = y index: the cut's mean over 3 layers is 4, 4 with the centre layer empty, NaN when all are | 1e-8 |
+
+- **Mutation check** (done once, by hand):
+  - Writing the voxels to VTK in C order fails 7 tests.
+  - Turning off the wall cut-off fails 3, the wall test among them.
+- **On real data** (2026-12-16, 0328 steps 20000 and 40000 on a laptop): 400 seeds trace in about 2 s per frame.
 
 - **Inside a real run, on CARC** (2026-12-04, `lmp_mpi_phonon_2019_20261202_mod`):
   - 18,144 atoms (run 0313's system), 64 ranks, 6 frames: every dataset equals `voxel_analysis.py` on a full dump of
@@ -128,5 +184,5 @@ threshold above the shock-compressed water in the layer below the bubble and bel
 ### Last verified
 
 <!-- Rewritten by tools/repo_check.py on every run that verifies this folder; never appended. -->
-- Fast: 2026-12-04 on top of `b847b3c`: `python -m pytest -q -p no:anyio` in `analysis/`: 85 passed, 2 deselected, 3 xfailed (39.2 s)
+- Fast: 2026-12-16 on top of `2ebf913`: `python -m pytest -q -p no:anyio` in `analysis/`: 78 passed, 1 skipped, 2 deselected (38.8 s)
 - Slow: none defined
